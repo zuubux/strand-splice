@@ -221,3 +221,51 @@ def test_no_model_omits_model_field(env, monkeypatch):
     monkeypatch.delenv("STRAND_SPLICE_MODEL")
     assert run(["--surface", "stdout", "react", "--selection"]) == 0
     assert "model" not in env["requests"][0]
+
+
+def test_no_signal_toast_flag_emits_low_urgency_toast(env, capsys):
+    env["matches"] = []
+    assert run(["--surface", "notify", "react", "--selection", "--no-signal-toast"]) == 0
+    notes = notifications(env)
+    assert len(notes) == 1
+    cmd = notes[0]
+    assert cmd[-1] == "No connection in memory"
+    assert cmd[cmd.index("-u") + 1] == "low"
+    assert cmd[cmd.index("-t") + 1] == "1200" and "--transient" in cmd
+    assert completions(env) == [] and capsys.readouterr().out == ""
+
+
+def test_no_signal_toast_after_completion_no_signal(env):
+    env["reply"] = NO_SIGNAL
+    run(["--surface", "notify", "react", "--selection", "--no-signal-toast"])
+    notes = notifications(env)
+    assert len(notes) == 1 and notes[0][-1] == "No connection in memory"
+
+
+def test_no_signal_toast_from_config(env, tmp_path):
+    cfg = tmp_path / ".config" / "strand-splice"
+    cfg.mkdir(parents=True)
+    (cfg / "config.json").write_text(json.dumps({"react": {"no_signal_toast": True}}))
+    env["matches"] = []
+    run(["--surface", "notify", "react", "--selection"])
+    assert notifications(env)[0][-1] == "No connection in memory"
+
+
+def test_no_signal_toast_default_is_silent(env):
+    env["matches"] = []
+    run(["--surface", "notify", "react", "--selection"])
+    assert notifications(env) == []
+
+
+def test_no_signal_toast_not_on_stdout_or_json(env, capsys):
+    env["matches"] = []
+    run(["--surface", "stdout", "react", "--selection", "--no-signal-toast"])
+    assert capsys.readouterr().out.strip() == NO_SIGNAL and notifications(env) == []
+    run(["--json", "react", "--selection", "--no-signal-toast"])
+    assert json.loads(capsys.readouterr().out)["text"] == NO_SIGNAL
+
+
+def test_react_clamps_selection(env, monkeypatch):
+    env["selection"] = "z" * 9000 + "\n\n\n\n\nend"
+    run(["--surface", "stdout", "react", "--selection"])
+    assert len(env["probes"][0]["query"]) == 4000

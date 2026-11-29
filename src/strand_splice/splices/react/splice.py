@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import argparse
 
-from strand_splice.core.capture import add_input_arguments, capture, from_primary
+from strand_splice.core.capture import add_input_arguments, capture, from_primary, normalize
 from strand_splice.core.contract import BaseSplice, SpliceContext, SpliceResult
 from strand_splice.core.surface import resolve_surface
 
 from .prompt import NO_SIGNAL, SYSTEM_PROMPT, build_messages, is_no_signal
 
 TITLE = "Strand: connection"
+TOAST_TEXT = "No connection in memory"
 _INPUT_FLAGS = ("text", "stdin", "primary", "clipboard")
 
 
@@ -32,15 +33,21 @@ class Splice(BaseSplice):
         )
 
         parser.add_argument(
+            "--no-signal-toast", dest="no_signal_toast",
+            action="store_true", default=None,
+            help=f"On a notification surface, show a brief low-urgency toast instead of staying "
+                 f"silent on {NO_SIGNAL} (config: react.no_signal_toast; default: off)",
+        )
+        parser.add_argument(
             "--no-probe", dest="no_probe", action="store_true",
             help="Skip the pre-flight POST /v1/memory/probe gate and always ask for a completion",
         )
 
     def run(self, args: argparse.Namespace, ctx: SpliceContext) -> SpliceResult:
         if any(getattr(args, f, None) for f in _INPUT_FLAGS if f != "text") or args.text is not None:
-            snippet = capture(args)
+            snippet = capture(args, ctx.config.max_input_chars)
         else:
-            snippet = from_primary()  # default input: primary selection
+            snippet = normalize(from_primary(), ctx.config.max_input_chars)  # default input: primary selection
 
         if ctx.dry_run:
             return SpliceResult(
@@ -53,6 +60,21 @@ class Splice(BaseSplice):
         if quiet_opt is None:
             quiet_opt = resolve_surface(ctx.surface, ctx.json_output) == "notify"
 
+        toast_opt = args.no_signal_toast
+        if toast_opt is None:
+            react_cfg = ctx.config.splice.get("react")
+            toast_opt = isinstance(react_cfg, dict) and react_cfg.get("no_signal_toast") is True
+        toast = bool(toast_opt) and resolve_surface(ctx.surface, ctx.json_output) == "notify"
+
+        def no_signal_result(extra: dict) -> SpliceResult:
+            quiet = bool(quiet_opt)
+            if quiet and toast:
+                return SpliceResult(
+                    text=TOAST_TEXT, title=TITLE, data=extra, quiet=False,
+                    transient=True, urgency="low", timeout_ms=1200,
+                )
+            return SpliceResult(text=NO_SIGNAL, title=TITLE, data=extra, quiet=quiet)
+
         data: dict = {"snippet": snippet}
         if not args.no_probe:
             # Stage 1: cheap memory probe. No matches -> no LLM call.
@@ -63,13 +85,8 @@ class Splice(BaseSplice):
                 matches = []
             matched = len(matches)
             if matched == 0:
-                return SpliceResult(
-                    text=NO_SIGNAL,
-                    title=TITLE,
-                    data={"signal": False, "snippet": snippet,
-                          "probed": True, "matched_entities": 0},
-                    quiet=bool(quiet_opt),
-                )
+                return no_signal_result({"signal": False, "snippet": snippet,
+                                         "probed": True, "matched_entities": 0})
             data.update(probed=True, matched_entities=matched)
 
         # Stage 2: read-only synthesis; distill=False keeps it ephemeral.
@@ -78,10 +95,10 @@ class Splice(BaseSplice):
         ).strip()
         no_signal = is_no_signal(reply) or not reply
 
-        text = NO_SIGNAL if no_signal else reply
+        if no_signal:
+            return no_signal_result({**data, "signal": False})
         return SpliceResult(
-            text=text,
+            text=reply,
             title=TITLE,
-            data={**data, "signal": not no_signal},
-            quiet=bool(quiet_opt and no_signal),
+            data={**data, "signal": True},
         )

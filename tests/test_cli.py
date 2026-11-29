@@ -1,4 +1,5 @@
 import json
+import subprocess
 import sys
 import textwrap
 
@@ -181,3 +182,45 @@ def test_complete_without_model_omits_model_field(monkeypatch, capsys):
     assert "model" not in bodies[0]
     assert cli.main(["--surface", "stdout", "--model", "m", "calls"], splices={"calls": Calls()}) == 0
     assert bodies[1]["model"] == "m"
+
+
+def _fake_notify(monkeypatch):
+    from strand_splice.core import surface
+
+    monkeypatch.setenv("WAYLAND_DISPLAY", "wayland-0")
+    monkeypatch.setattr(surface.shutil, "which", lambda n: "/usr/bin/notify-send")
+    calls = []
+    monkeypatch.setattr(surface.subprocess, "run",
+                        lambda cmd, **kw: calls.append(cmd) or subprocess.CompletedProcess(cmd, 0))
+    return calls
+
+
+def test_error_toast_on_notify_surface(monkeypatch, capsys):
+    calls = _fake_notify(monkeypatch)
+    rc = cli.main(["--surface", "notify", "fail"], splices={"fail": Failing()})
+    assert rc == 1
+    assert "daemon down" in capsys.readouterr().err
+    assert len(calls) == 1
+    cmd = calls[0]
+    assert "Strand Splice: error" in cmd and "critical" in cmd
+    assert cmd[cmd.index("-t") + 1] == "5000" and "--transient" in cmd
+    assert cmd[-1].startswith("Strand error: daemon down")
+
+
+def test_error_toast_on_capture_error(monkeypatch, capsys):
+    from strand_splice.core.capture import CaptureError
+
+    class Bad(Failing):
+        def run(self, args, ctx):
+            raise CaptureError("nothing selected")
+
+    calls = _fake_notify(monkeypatch)
+    assert cli.main(["--surface", "notify", "fail"], splices={"fail": Bad()}) == 1
+    assert "Input error: nothing selected" in calls[0][-1]
+
+
+def test_no_error_toast_for_stdout_or_json(monkeypatch, capsys):
+    calls = _fake_notify(monkeypatch)
+    assert cli.main(["--surface", "stdout", "fail"], splices={"fail": Failing()}) == 1
+    assert cli.main(["--surface", "notify", "--json", "fail"], splices={"fail": Failing()}) == 1
+    assert calls == []

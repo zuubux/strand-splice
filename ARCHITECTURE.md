@@ -6,7 +6,7 @@ src/strand_splice/
   core/
     config.py         socket/TCP/token/model resolution (env + splice config only)
     strand_client.py  httpx client (UDS first, TCP fallback), error classes
-    capture.py        input readers (text, stdin, wl-paste primary/clipboard)
+    capture.py        input readers (text, stdin, wl-paste primary/clipboard); normalise + clamp
     surface.py        output adapters (notify, stdout/JSON)
     contract.py       BaseSplice ABC, SpliceContext, SpliceResult
   splices/
@@ -58,9 +58,24 @@ tests/                offline pytest suite (tests/splices/ per-splice)
 
 ## Surfaces
 
-`auto` uses stdout on a TTY; otherwise `notify-send --app-name="Strand Splice"`.
+`auto` uses stdout on a TTY; otherwise `notify-send` via `surface.build_notify_command`:
+`--app-name="Strand Splice"`, `--transient` (when `SpliceResult.transient`),
+`--replace-id=<notify_replace_id>` (default 73819), `-t <timeout_ms>` (default 12000),
+`-u <urgency>` and `-i <icon>` (default `strand`) when set.
 Notify requires the binary plus a display/DBus environment variable; any failure
-falls back to stdout. `--json` always goes to stdout.
+falls back to stdout. `--json` always goes to stdout. A non-zero `notify-send` exit (e.g. a rejected flag) also falls back to stdout.
+
+`SpliceResult` carries notification hints: `timeout_ms: int | None = None`,
+`transient: bool = True`, `urgency: str | None = None`, `icon: str | None = "strand"`.
+
+**Error toasts:** in `cli.main`, a `CaptureError`/`StrandError` still prints to stderr and
+exits 1; if the resolved surface is `notify` and `--json` is not set it also emits a
+`Strand Splice: error` toast (`urgency="critical"`, `timeout_ms=5000`) so failures from
+desktop shortcuts are visible.
+
+**Capture guardrails:** `capture(args, max_chars)` collapses blank-line runs, strips
+trailing whitespace and clamps to `Config.max_input_chars` (`max_input_chars` in the
+splice config, default 4000). Splices pass `ctx.config.max_input_chars`.
 
 `SpliceResult.quiet=True` tells the CLI to skip the *notification* (it is ignored
 for `--json`/stdout, which always print). `surface.resolve_surface()` reports
@@ -78,6 +93,9 @@ server-side, so the splice sends only the snippet. It always passes `distill=Fal
 ephemeral and never trigger distillation into Strand's memory. A reply equal to `[NO_SIGNAL]` (tolerating whitespace/quotes) or empty
 is normalised to `[NO_SIGNAL]`, `data["signal"]=False`, and `quiet=True` when
 `--quiet-if-irrelevant` is on (default: on when `resolve_surface` is `notify`).
+With `--no-signal-toast` (or `react.no_signal_toast` in the config) on a notify surface,
+the quiet result is replaced by a brief "No connection in memory" toast
+(`quiet=False`, `transient=True`, `urgency="low"`, `timeout_ms=1200`); default stays silent.
 Only core modules are used; no direct `httpx`/`subprocess`.
 
 ## Black-box boundary
@@ -89,11 +107,9 @@ opens its database; the only interface is the HTTP API over the UDS (or TCP).
 
 - Strand exposes `GET /health`, `POST /v1/memory/probe` (JSON object with an
   `matches` list and `count`) and an OpenAI-compatible chat completions
-  response (`choices[0].message.content`). These were not verified against a
-  running daemon; the tests use mocked transports.
+  response (`choices[0].message.content`). The tests use mocked transports.
 - Strand's `X-Strand-Distill` header is a documented Strand feature; the splice
-  side is tested only against mocked transports (header presence/value), not a
-  live daemon.
+  side is tested against mocked transports (header presence/value).
 - UDS access is authenticated by POSIX 0600 socket permissions; a bearer token is optional and comes only from `STRAND_API_KEY` or the splice config.
-- That Strand injects relevant memory into plain chat completions, and obeys the `[NO_SIGNAL]` convention, is assumed, not verified.
+- That Strand injects relevant memory into plain chat completions, and obeys the `[NO_SIGNAL]` convention, is assumed.
 - Build backend is hatchling (needs network on first install).

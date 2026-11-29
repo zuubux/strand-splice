@@ -33,7 +33,9 @@
   (a `BaseSplice`). `_`-prefixed folders are never loaded.
 - Honour `ctx.dry_run` (no Strand calls). Obtain the client only via `ctx.client`.
 - Do not print directly; return a `SpliceResult` and let the CLI choose the surface.
-- Use `SpliceResult.quiet` (not direct control of surfaces) to suppress notifications.
+- Use `SpliceResult.quiet` (not direct control of surfaces) to suppress notifications;
+  tune a notification only via `SpliceResult` hints (`timeout_ms`, `transient`, `urgency`, `icon`).
+- Use `capture(args, ctx.config.max_input_chars)` so input is normalised and clamped (default 4000 chars).
 - Splices use `strand_splice.core` only: no direct `httpx`/`subprocess`.
 - Raise `CaptureError` / `StrandError` subclasses for expected failures.
 
@@ -54,12 +56,32 @@
   `None`. `"model"` is omitted from the payload when `None`.
 - API key precedence: `STRAND_API_KEY` > splice config `api_key` > `None`.
 
+## Notifications
+
+- `notify-send` is called with `--app-name`, optional `--transient`, `--replace-id` (default
+  73819, `notify_replace_id`), `-t` (default 12000 ms), and optional `-u`/`-i`. Any failure
+  falls back to stdout.
+- Errors on a `notify` surface (without `--json`) also raise a critical 5 s toast.
+- Silent-by-default stays: the `react` no-signal toast is opt-in (`--no-signal-toast`).
+
 ## Known limitations
 
 - No streaming; `stream=False` only.
 - Wayland only for clipboard/selection (`wl-paste`); no X11 fallback.
 - Only `react` ships so far; `_template` is the starter.
 - `react` quality depends on Strand's probe and memory injection; it sends no memory itself.
-- The `/v1/memory/probe` response shape (`{"matches": [...], "count": N}`) follows Strand's wire schema, but is tested only with mocks.
-- Behaviour against a real Strand daemon is unverified; the `X-Strand-Distill`
-  contract is tested only with mocked transports (the header is sent, not its effect).
+- The `/v1/memory/probe` response shape (`{"matches": [...], "count": N}`) follows Strand's wire schema, but is covered by mocked-transport tests.
+- The `X-Strand-Distill` contract is tested with mocked transports (the header is sent, not its effect).
+
+#### Strand feature requests (Generic Port Rule)
+* Feature requests to Strand must be framed as generic memory-kernel capabilities (logged in Strand's `OBSERVATIONS.md`), never splice-specific endpoints or prompt hacks.
+
+#### Dependency & surface discipline
+* Core runtime dependency remains `httpx` alone. Prefer standard Linux/Wayland primitives (`wl-paste`, `notify-send`, `systemd`) when adequate; build custom components only when they meaningfully improve safety, speed, or UX.
+* Any heavier UI or media dependencies (e.g., QML/PySide6) must live under `[project.optional-dependencies]` with automatic fallback to `notify`/`stdout`.
+
+#### Persona & composability rules
+* **Single-purpose & stateless:** Splices hold no local database or state; each splice performs one atomic operation so a higher-level Persona can compose them freely.
+* **Machine-first output:** Every splice must populate structured, deterministic fields in `SpliceResult.data` for `--json` consumers alongside human-readable `text`.
+* **Non-interactive execution:** Splices must never block on interactive terminal prompts during `run()`; all inputs come from CLI arguments, `--stdin`, selection/clipboard, or config.
+* **Explicit memory-write intent:** Splices are either read-only (`distill=False`) or explicit write splices (`distill=True`). Ambient or speculative splices must never mutate Strand's memory.

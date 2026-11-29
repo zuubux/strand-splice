@@ -3,10 +3,14 @@
 from __future__ import annotations
 
 import argparse
+import re
 import shutil
 import subprocess
 import sys
 from typing import TextIO
+
+
+DEFAULT_MAX_CHARS = 4000
 
 
 class CaptureError(Exception):
@@ -62,8 +66,24 @@ def add_input_arguments(parser: argparse.ArgumentParser) -> None:
     group.add_argument("--clipboard", action="store_true", help="Read the Wayland clipboard")
 
 
-def capture(args: argparse.Namespace) -> str:
-    """Resolve input per flags set by `add_input_arguments`."""
+def normalize(text: str, max_chars: int = DEFAULT_MAX_CHARS) -> str:
+    """Strip trailing whitespace per line, collapse runs of blank lines to one,
+    trim the ends and clamp to `max_chars`, so an accidental full-page selection
+    cannot overwhelm probe() or completions."""
+    text = re.sub(r"[ \t\r\f\v]+(?=\n|$)", "", text)
+    text = re.sub(r"\n{3,}", "\n\n", text).strip()
+    if max_chars > 0 and len(text) > max_chars:
+        text = text[:max_chars].rstrip()
+    return text
+
+
+def capture(args: argparse.Namespace, max_chars: int = DEFAULT_MAX_CHARS) -> str:
+    """Resolve input per flags set by `add_input_arguments`, normalised and
+    clamped to `max_chars` (`Config.max_input_chars`)."""
+    return normalize(_capture_raw(args), max_chars)
+
+
+def _capture_raw(args: argparse.Namespace) -> str:
     if getattr(args, "text", None) is not None:
         return from_stdin() if args.text == "-" else from_text(args.text)
     if getattr(args, "stdin", False):

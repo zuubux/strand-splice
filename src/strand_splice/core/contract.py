@@ -19,6 +19,11 @@ class SpliceResult:
     # A splice may ask the CLI not to show a desktop notification (never affects
     # --json / stdout delivery, which always print the result).
     quiet: bool = False
+    # Optional notification hints (ignored by stdout / --json delivery).
+    timeout_ms: int | None = None  # None -> surface default (12000 ms)
+    transient: bool = True
+    urgency: str | None = None  # "low" | "normal" | "critical"
+    icon: str | None = "strand"
 
 
 @dataclass

@@ -15,7 +15,7 @@ from .core.capture import CaptureError
 from .core.config import load_config
 from .core.contract import BaseSplice, SpliceContext, SpliceResult
 from .core.strand_client import StrandClient, StrandError
-from .core.surface import emit, resolve_surface
+from .core.surface import emit, resolve_surface, to_notify
 
 
 def discover_splices(package: ModuleType | str = "strand_splice.splices") -> dict[str, BaseSplice]:
@@ -98,12 +98,19 @@ def main(argv: Sequence[str] | None = None, splices: dict[str, BaseSplice] | Non
         return 130
     if not result.ok:
         print(result.text, file=sys.stderr)
+        if not args.json and resolve_surface(args.surface, args.json) == "notify":
+            # Desktop shortcut (no TTY): errors would otherwise be invisible.
+            to_notify(
+                SpliceResult(text=result.text, title="Strand Splice: error",
+                             urgency="critical", timeout_ms=5000),
+                config.notify_replace_id,
+            )
         if args.json:
-            emit(result, "stdout", True)
+            emit(result, "stdout", True, config.notify_replace_id)
         return 1
     if result.quiet and resolve_surface(args.surface, args.json) == "notify":
         return 0  # splice asked for no notification; stdout/--json still print
-    emit(result, args.surface, args.json)
+    emit(result, args.surface, args.json, config.notify_replace_id)
     return 0
 
 

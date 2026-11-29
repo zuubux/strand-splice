@@ -9,6 +9,7 @@ splice react --text "M3 bolts are 12mm"
 printf 'text' | splice react --stdin
 splice react --selection --dry-run
 splice react --selection --no-probe   # skip the probe gate
+splice react --selection --no-signal-toast   # brief toast when nothing connects
 splice --json react --selection
 ```
 
@@ -28,6 +29,12 @@ splice --json react --selection
   to `notify`; `--no-quiet-if-irrelevant` to disable) suppresses the
   notification on `[NO_SIGNAL]` (including the probe short-circuit). With `--json` or stdout, the result is always
   printed (`text: "[NO_SIGNAL]"`, `signal: false`).
+- **No-signal toast (opt-in):** `--no-signal-toast` or `"react": {"no_signal_toast": true}` in
+  `~/.config/strand-splice/config.json`. On a notify surface, `[NO_SIGNAL]` then shows a brief
+  transient low-urgency toast ("No connection in memory", 1200 ms) confirming the hotkey fired.
+  Default remains silent.
+- **Input guardrail:** the snippet is whitespace-normalised and clamped to `max_input_chars`
+  (default 4000).
 - **Ephemeral:** every request carries `X-Strand-Distill: false` (via
   `complete(..., distill=False)`), so highlighted-snippet checks, including
   hotkey probes, are never distilled into Strand's `memory.db`.
@@ -38,6 +45,7 @@ splice --json react --selection
 1. System Settings > Keyboard > Shortcuts > Add New > Command or Script.
 2. Command: `splice react --selection` (or the absolute path to `.venv/bin/splice`).
 3. Assign a trigger, e.g. Meta+Shift+R. Requires `wl-paste` and `notify-send`.
-4. Highlight text, press the shortcut; a notification appears only on a real tie.
+4. Highlight text, press the shortcut; a notification appears only on a real tie (or the optional no-signal toast). Errors (e.g. empty
+   selection, daemon down) show a critical "Strand Splice: error" toast.
 
 Tests: `tests/splices/test_react.py` (offline).

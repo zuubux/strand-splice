@@ -9,9 +9,12 @@ import subprocess
 import sys
 from typing import Mapping
 
+from .config import DEFAULT_NOTIFY_REPLACE_ID
 from .contract import SpliceResult
 
 APP_NAME = "Strand Splice"
+DEFAULT_TIMEOUT_MS = 12000
+URGENCIES = ("low", "normal", "critical")
 
 
 def to_stdout(result: SpliceResult, as_json: bool = False) -> None:
@@ -29,13 +32,29 @@ def notify_available(env: Mapping[str, str] | None = None) -> bool:
     return bool(env.get("WAYLAND_DISPLAY") or env.get("DISPLAY") or env.get("DBUS_SESSION_BUS_ADDRESS"))
 
 
-def to_notify(result: SpliceResult) -> bool:
-    """Send a notification. Returns False (nothing shown) if it was not possible."""
+def build_notify_command(result: SpliceResult, replace_id: int = DEFAULT_NOTIFY_REPLACE_ID) -> list[str]:
+    """The notify-send argv (Plasma-friendly: named app, replaceable, timed)."""
+    timeout = DEFAULT_TIMEOUT_MS if result.timeout_ms is None else result.timeout_ms
+    cmd = ["notify-send", f"--app-name={APP_NAME}"]
+    if result.transient:
+        cmd.append("--transient")
+    cmd += [f"--replace-id={replace_id}", "-t", str(timeout)]
+    if result.urgency in URGENCIES:
+        cmd += ["-u", result.urgency]
+    if result.icon:
+        cmd += ["-i", result.icon]
+    cmd += [result.title, result.text]
+    return cmd
+
+
+def to_notify(result: SpliceResult, replace_id: int = DEFAULT_NOTIFY_REPLACE_ID) -> bool:
+    """Send a notification. Returns False (nothing shown) if it was not possible,
+    including when notify-send exits non-zero (e.g. it rejects a flag)."""
     if not notify_available():
         return False
     try:
         proc = subprocess.run(
-            ["notify-send", f"--app-name={APP_NAME}", result.title, result.text],
+            build_notify_command(result, replace_id),
             capture_output=True,
             timeout=5,
             check=False,
@@ -54,7 +73,12 @@ def resolve_surface(surface: str = "auto", as_json: bool = False) -> str:
     return "notify"
 
 
-def emit(result: SpliceResult, surface: str = "auto", as_json: bool = False) -> str:
+def emit(
+    result: SpliceResult,
+    surface: str = "auto",
+    as_json: bool = False,
+    replace_id: int = DEFAULT_NOTIFY_REPLACE_ID,
+) -> str:
     """Deliver a result. Returns the surface actually used ('notify' or 'stdout')."""
     if as_json or surface == "stdout":
         to_stdout(result, as_json)
@@ -62,7 +86,7 @@ def emit(result: SpliceResult, surface: str = "auto", as_json: bool = False) -> 
     if surface == "auto" and sys.stdout.isatty():
         to_stdout(result)
         return "stdout"
-    if to_notify(result):
+    if to_notify(result, replace_id):
         return "notify"
     to_stdout(result)  # clean fallback when headless/unavailable
     return "stdout"
