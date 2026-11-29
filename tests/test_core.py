@@ -326,13 +326,13 @@ def test_spliceresult_hint_defaults():
 # ---- capture guardrails / config ----
 def test_capture_clamps_and_collapses():
     text = "a   \n\n\n\n\nb \t\n" + "x" * 100
-    out = capture.capture(argparse.Namespace(text=text), max_chars=20)
+    out = capture.capture(argparse.Namespace(text=text), max_chars=20).text
     assert out.startswith("a\n\nb\n") and len(out) <= 20
     assert "   " not in out and "\n\n\n" not in out
 
 
 def test_capture_default_max_chars():
-    out = capture.capture(argparse.Namespace(text="y" * 9000))
+    out = capture.capture(argparse.Namespace(text="y" * 9000)).text
     assert len(out) == 4000
 
 

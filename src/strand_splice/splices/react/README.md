@@ -7,6 +7,9 @@ splice react --selection     # Wayland primary selection (also the default)
 splice react --clipboard
 splice react --text "M3 bolts are 12mm"
 printf 'text' | splice react --stdin
+splice react --selection-or-clipboard   # primary selection, else clipboard
+splice react --clipboard --no-ocr       # never OCR an image clipboard
+splice react --clipboard --context "from a meeting slide"
 splice react --selection --dry-run
 splice react --selection --no-probe   # skip the probe gate
 splice react --selection --no-signal-toast   # brief toast when nothing connects
@@ -23,8 +26,24 @@ splice --json react --selection
   `--no-probe` bypasses the gate. `--dry-run` calls neither.
 - `prompt.py` tells the model (which receives Strand's injected memory delta)
   to check whether the snippet impacts, updates, solves or contradicts a known
-  project, part, preference or prior conversation. Concrete tie: 1-3 peer-level
-  sentences. Otherwise exactly `[NO_SIGNAL]`.
+  project, part, preference or prior conversation. Concrete tie: a concise, declarative 1-3
+  sentence connection only; never follow-up questions or invitations to reply (notifications are statements,
+  not a conversation). No concrete tie: exactly `[NO_SIGNAL]`.
+- **Image clipboard:** if the clipboard/selection holds only an image (`wl-paste --list-types` shows `image/*` and no
+  text type), `react` OCRs it with `tesseract stdin stdout quiet` (when installed and `--no-ocr` is absent):
+  `input_source` is `image-ocr` and the context defaults to "OCR text captured from a desktop screenshot".
+  With `--no-ocr`, no `tesseract`, a tesseract failure or empty OCR text, capture fails with
+  "Clipboard contains an image, not text" instead of probing stale text.
+- **Image file copies:** if the offer has only `text/uri-list` pointing at a local image file (e.g. a KDE Spectacle
+  screenshot saved to disk; `.png`/`.jpg`/`.jpeg`/`.webp`/`.bmp`/`.tif`/`.tiff`), `react` OCRs the file with
+  `tesseract <file> stdout quiet` under the same rules (`input_source: image-ocr`, same default context;
+  `--no-ocr`, missing `tesseract`, failure or empty text raise "Clipboard contains an image, not text").
+- **`--context`:** optional note; the completion message becomes `Context: <context>\n\n<snippet>`,
+  while `probe()` still queries only the snippet.
+- **Persona-grade `data`** (identical keys for `[NO_SIGNAL]` and signal results; `--json` shows them):
+  `input_source` (`text`/`stdin`/`selection`/`clipboard`/`image-ocr`), `context`, `matched_entities`,
+  `matches` (`[{"id", "name", "archetype", "score"}]`), `signal`, `probed`, `snippet`. `text` stays
+  a short human-facing sentence; orchestrators should read `data`, not parse prose.
 - **Quiet gate:** `--quiet-if-irrelevant` (default on when the surface resolves
   to `notify`; `--no-quiet-if-irrelevant` to disable) suppresses the
   notification on `[NO_SIGNAL]` (including the probe short-circuit). With `--json` or stdout, the result is always

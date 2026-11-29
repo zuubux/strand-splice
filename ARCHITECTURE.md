@@ -6,7 +6,7 @@ src/strand_splice/
   core/
     config.py         socket/TCP/token/model resolution (env + splice config only)
     strand_client.py  httpx client (UDS first, TCP fallback), error classes
-    capture.py        input readers (text, stdin, wl-paste primary/clipboard); normalise + clamp
+    capture.py        input readers returning `CaptureResult(text, source, mime_type)` (text, stdin, wl-paste primary/clipboard/`--selection-or-clipboard`; image-only offers via `--list-types` are OCRed with the `tesseract` CLI or rejected; `text/uri-list` pointing at a local image file is OCRed from the file); normalise + clamp
     surface.py        output adapters (notify, stdout/JSON)
     contract.py       BaseSplice ABC, SpliceContext, SpliceResult
   splices/
@@ -73,6 +73,25 @@ exits 1; if the resolved surface is `notify` and `--json` is not set it also emi
 `Strand Splice: error` toast (`urgency="critical"`, `timeout_ms=5000`) so failures from
 desktop shortcuts are visible.
 
+**Capture result and OCR:** `capture(args, max_chars)` returns a frozen
+`CaptureResult(text, source, mime_type=None)`; `source` is `text`, `stdin`, `selection`,
+`clipboard` or `image-ocr` (`capture_text()` returns just the string). `--selection-or-clipboard`
+tries `wl-paste --primary` and falls back to the clipboard only when the selection is empty or
+unavailable. If `--list-types` shows `image/*` and no text type, and `--no-ocr` is not set and
+`shutil.which("tesseract")` succeeds, the image is fetched with `wl-paste [--primary] --type <mime>`
+and piped to `tesseract stdin stdout quiet` (stdlib `subprocess`, `timeout=10`); non-empty
+normalised output yields `source="image-ocr"`. Otherwise (`--no-ocr`, no tesseract, failure, empty
+output) `CaptureError("Clipboard contains an image, not text")` is raised.
+
+**`text/uri-list` image files:** if `--list-types` has no text type and no `image/*` type but does
+list `text/uri-list` (e.g. KDE Spectacle), `wl-paste [--primary] --type text/uri-list` is read and the first
+non-comment (`#`) `file://` URI is parsed with `urllib.parse.urlparse` + `urllib.request.url2pathname`.
+If it is an existing local file with an image extension (`.png`, `.jpg`, `.jpeg`, `.webp`, `.bmp`, `.tif`,
+`.tiff`), the same OCR policy applies, but tesseract reads the file directly
+(`tesseract <path> stdout quiet`, `timeout=10`); `mime_type` is guessed from the extension
+(`image/png`, `image/jpeg`, ...). Failure, `--no-ocr`, missing tesseract or empty output raises the same
+image `CaptureError`. A uri-list that is not a local existing image file falls through to the normal text read.
+
 **Capture guardrails:** `capture(args, max_chars)` collapses blank-line runs, strips
 trailing whitespace and clamps to `Config.max_input_chars` (`max_input_chars` in the
 splice config, default 4000). Splices pass `ctx.config.max_input_chars`.
@@ -83,13 +102,18 @@ whether output will go to `notify` or `stdout` so a splice can pick defaults.
 
 ## The `react` splice
 
-Flow: capture (`--selection`/`--primary` default, `--clipboard`, `--text`,
-`--stdin`) -> stage 1 `ctx.client.probe(snippet)` (skipped by `--no-probe`) ->
+Flow: capture (`--selection`/`--primary` default, `--clipboard`, `--selection-or-clipboard`, `--text`,
+`--stdin`; image clipboards OCRed unless `--no-ocr`) -> stage 1 `ctx.client.probe(snippet)` (skipped by `--no-probe`) ->
 if `matches` is empty, return `[NO_SIGNAL]` (`signal=False`, `probed=True`,
 `matched_entities=0`, quiet when `--quiet-if-irrelevant` is on) with no
 `/v1/chat/completions` call -> otherwise stage 2 `ctx.client.complete()` with
-`react.prompt.SYSTEM_PROMPT` -> reply. Strand injects its memory delta
-server-side, so the splice sends only the snippet. It always passes `distill=False`, so background/hotkey probes are
+`react.prompt.SYSTEM_PROMPT` (strictly declarative: 1-3 sentences, no questions or invitations to reply, else `[NO_SIGNAL]`) -> reply. With `--context` (or the auto context
+"OCR text captured from a desktop screenshot" for `image-ocr`) the user message is
+`Context: <context>\n\n<snippet>`; `probe()` always queries the bare snippet. Every result's
+`data` has `input_source`, `context`, `matched_entities`, `matches` (`id`, `name`, `archetype`,
+`score` per probe match), `signal`, `probed`, `snippet`. `react` and `_template` are the
+reference model for the future Persona consumer. Strand injects its memory delta
+server-side, so the splice sends only the snippet (plus context). It always passes `distill=False`, so background/hotkey probes are
 ephemeral and never trigger distillation into Strand's memory. A reply equal to `[NO_SIGNAL]` (tolerating whitespace/quotes) or empty
 is normalised to `[NO_SIGNAL]`, `data["signal"]=False`, and `quiet=True` when
 `--quiet-if-irrelevant` is on (default: on when `resolve_surface` is `notify`).

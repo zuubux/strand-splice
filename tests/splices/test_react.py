@@ -269,3 +269,83 @@ def test_react_clamps_selection(env, monkeypatch):
     env["selection"] = "z" * 9000 + "\n\n\n\n\nend"
     run(["--surface", "stdout", "react", "--selection"])
     assert len(env["probes"][0]["query"]) == 4000
+
+
+def test_system_prompt_prohibits_questions():
+    from strand_splice.splices.react.prompt import NO_SIGNAL, SYSTEM_PROMPT
+
+    low = SYSTEM_PROMPT.lower()
+    assert "declarative" in low
+    assert "never ask follow-up questions" in low
+    assert "never invite a reply" in low
+    assert "1-3" in SYSTEM_PROMPT
+    assert NO_SIGNAL in SYSTEM_PROMPT
+
+
+def test_data_has_matches_source_and_context(env, capsys):
+    env["matches"] = [
+        {"id": "e1", "name": "M3 bolt", "archetype": "part", "score": 0.9, "extra": 1},
+        {"id": "e2", "name": "Bracket"},
+    ]
+    env["reply"] = "Ties to the bracket."
+    assert run(["--json", "react", "--text", "bolt", "--context", "from email"]) == 0
+    p = json.loads(capsys.readouterr().out)
+    assert p["matches"] == [
+        {"id": "e1", "name": "M3 bolt", "archetype": "part", "score": 0.9},
+        {"id": "e2", "name": "Bracket", "archetype": None, "score": None},
+    ]
+    assert p["input_source"] == "text" and p["context"] == "from email"
+    assert p["matched_entities"] == 2 and p["signal"] is True and p["probed"] is True
+    assert p["snippet"] == "bolt"
+    assert env["requests"][0]["messages"][-1]["content"] == "Context: from email\n\nbolt"
+    assert env["probes"][0]["query"] == "bolt"
+
+
+def test_no_signal_data_is_structured(env, capsys):
+    env["matches"] = []
+    assert run(["--json", "react", "--selection"]) == 0
+    p = json.loads(capsys.readouterr().out)
+    assert p["matches"] == [] and p["input_source"] == "selection"
+    assert p["context"] is None and p["snippet"] == "highlighted M3 bolt"
+    assert p["signal"] is False and p["probed"] is True
+
+
+def test_no_context_keeps_default_message(env):
+    assert run(["--surface", "stdout", "react", "--text", "bolt"]) == 0
+    assert env["requests"][0]["messages"][-1]["content"].endswith("bolt")
+    assert "Context:" not in env["requests"][0]["messages"][-1]["content"]
+
+
+def test_image_ocr_auto_context(env, monkeypatch, capsys):
+    def fake_run(cmd, **kw):
+        env["cmds"].append(cmd)
+        if cmd[0] == "tesseract":
+            return subprocess.CompletedProcess(cmd, 0, stdout=b"M3 bolt 12mm", stderr=b"")
+        if "--list-types" in cmd:
+            return subprocess.CompletedProcess(cmd, 0, stdout="image/png\n", stderr="")
+        return subprocess.CompletedProcess(cmd, 0, stdout=b"PNG", stderr=b"")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    assert run(["--json", "react", "--clipboard"]) == 0
+    p = json.loads(capsys.readouterr().out)
+    assert p["input_source"] == "image-ocr"
+    assert p["context"] == "OCR text captured from a desktop screenshot"
+    assert p["snippet"] == "M3 bolt 12mm"
+    content = env["requests"][0]["messages"][-1]["content"]
+    assert content == "Context: OCR text captured from a desktop screenshot\n\nM3 bolt 12mm"
+    assert env["probes"][0]["query"] == "M3 bolt 12mm"
+
+
+def test_image_no_ocr_flag_errors(env, monkeypatch, capsys):
+    monkeypatch.setattr(
+        subprocess, "run",
+        lambda cmd, **kw: subprocess.CompletedProcess(
+            cmd, 0, stdout="image/png\n" if "--list-types" in cmd else b"", stderr=""),
+    )
+    assert run(["react", "--clipboard", "--no-ocr"]) == 1
+    assert "Clipboard contains an image, not text" in capsys.readouterr().err
+
+
+def test_selection_or_clipboard_flag(env):
+    assert run(["--surface", "stdout", "react", "--selection-or-clipboard"]) == 0
+    assert ["wl-paste", "--primary", "--no-newline"] in env["cmds"]

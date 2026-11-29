@@ -35,7 +35,7 @@
 - Do not print directly; return a `SpliceResult` and let the CLI choose the surface.
 - Use `SpliceResult.quiet` (not direct control of surfaces) to suppress notifications;
   tune a notification only via `SpliceResult` hints (`timeout_ms`, `transient`, `urgency`, `icon`).
-- Use `capture(args, ctx.config.max_input_chars)` so input is normalised and clamped (default 4000 chars).
+- Use `capture(args, ctx.config.max_input_chars)` (returns `CaptureResult`; use `.text` / `.source`) so input is normalised and clamped (default 4000 chars).
 - Splices use `strand_splice.core` only: no direct `httpx`/`subprocess`.
 - Raise `CaptureError` / `StrandError` subclasses for expected failures.
 
@@ -68,6 +68,11 @@
 
 - No streaming; `stream=False` only.
 - Wayland only for clipboard/selection (`wl-paste`); no X11 fallback.
+- `wl-paste --list-types` is checked first: an `image/*` type without `text/plain` raises `CaptureError("Clipboard contains an image, not text")`; a failing `--list-types` (empty selection) keeps the "empty or unavailable" error.
+- Image OCR needs the optional `tesseract` CLI (called via stdlib `subprocess` only if `shutil.which("tesseract")` finds it, `timeout=10`); `--no-ocr`, a missing binary, a tesseract failure or empty output keeps the image error. No new Python dependencies.
+- A `text/uri-list` offer (no text or `image/*` type) whose first non-comment `file://` URI is an existing local image file (`.png`, `.jpg`, `.jpeg`, `.webp`, `.bmp`, `.tif`, `.tiff`) follows the same OCR policy via `tesseract <file> stdout quiet` (`timeout=10`); only local `file://` paths are read (no remote URLs), using stdlib `urllib.parse`/`pathlib` only. Non-image or missing files fall through to the normal text read.
+- `--selection-or-clipboard` falls back to the clipboard only when the primary selection is empty/unavailable, not on an image error.
+- `react` notifications must stay strictly declarative: the prompt forbids questions and invitations to reply.
 - Only `react` ships so far; `_template` is the starter.
 - `react` quality depends on Strand's probe and memory injection; it sends no memory itself.
 - The `/v1/memory/probe` response shape (`{"matches": [...], "count": N}`) follows Strand's wire schema, but is covered by mocked-transport tests.
@@ -83,5 +88,6 @@
 #### Persona & composability rules
 * **Single-purpose & stateless:** Splices hold no local database or state; each splice performs one atomic operation so a higher-level Persona can compose them freely.
 * **Machine-first output:** Every splice must populate structured, deterministic fields in `SpliceResult.data` for `--json` consumers alongside human-readable `text`.
+* **Persona-First Output Rule:** `SpliceResult.text` is the concise human-facing presentation only. `SpliceResult.data` must carry structured, deterministic provenance and entity metadata (`input_source`, matched entity IDs/names/scores, `signal`/`probed` flags, etc.) so a Persona orchestrator can reason about and chain splices without parsing prose or re-querying Strand. The same keys must be present on every outcome (including no-signal). `react` and `_template` are the reference implementations.
 * **Non-interactive execution:** Splices must never block on interactive terminal prompts during `run()`; all inputs come from CLI arguments, `--stdin`, selection/clipboard, or config.
 * **Explicit memory-write intent:** Splices are either read-only (`distill=False`) or explicit write splices (`distill=True`). Ambient or speculative splices must never mutate Strand's memory.

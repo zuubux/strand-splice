@@ -20,8 +20,15 @@ pytest
 ```
 
 Requires Python >= 3.11. The only runtime dependency is `httpx`.
-Optional system tools: `wl-paste` (wl-clipboard) for `--primary` / `--selection` / `--clipboard`,
-`notify-send` (libnotify) for the `notify` surface.
+Optional system tools: `wl-paste` (wl-clipboard) for `--primary` / `--selection` / `--clipboard`
+(it first runs `wl-paste --list-types`; an image-only clipboard/selection is rejected with
+"Clipboard contains an image, not text" rather than reading stale text),
+`notify-send` (libnotify) for the `notify` surface, `tesseract` (CLI, optional) to OCR image-only
+clipboards/selections (used only when `shutil.which("tesseract")` finds it; pass `--no-ocr` to disable).
+Without `tesseract` (or if OCR yields no text) an image clipboard still fails with
+"Clipboard contains an image, not text". File-manager/Spectacle-style copies that offer only
+`text/uri-list` pointing at a local image file (`.png`, `.jpg`, `.jpeg`, `.webp`, `.bmp`, `.tif`, `.tiff`)
+are OCRed the same way (`tesseract <file> stdout quiet`). No Python dependencies are added.
 
 ## Usage
 
@@ -82,7 +89,8 @@ Captures highlighted text (Wayland primary selection by default) and asks Strand
 whether it impacts, updates, solves or contradicts anything in its working
 memory using two-stage retrieval. Stage 1 calls `POST /v1/memory/probe`; if no
 matches come back, it returns `[NO_SIGNAL]` immediately without any LLM call. Stage 2
-(only on a match) asks `/v1/chat/completions` for a 1-3 sentence connection. A
+(only on a match) asks `/v1/chat/completions` for a declarative 1-3 sentence connection (never a
+question or an invitation to reply). A
 non-tie is `[NO_SIGNAL]` and the notification is suppressed.
 
 ```sh
@@ -90,7 +98,19 @@ splice react --selection            # or --clipboard / --text "..." / --stdin
 splice react --selection --dry-run  # show the captured snippet, no Strand call
 splice react --selection --no-probe # skip the probe gate, always ask the LLM
 splice --json react --selection     # {"ok", "text", "signal", "snippet", ...}
+splice react --selection-or-clipboard   # primary selection, else clipboard
+splice react --clipboard --no-ocr       # never OCR an image clipboard
+splice react --text "..." --context "from an email"
 ```
+
+Input flags `--text`, `--stdin`, `--selection`/`--primary`, `--clipboard` and
+`--selection-or-clipboard` are mutually exclusive. If the Wayland clipboard/selection holds only
+an image, `tesseract stdin stdout quiet` OCRs it (10 s timeout); the result has
+`input_source: "image-ocr"` and, unless `--context` is given, the context
+"OCR text captured from a desktop screenshot".
+
+`--json` output carries Persona-ready data: `input_source`, `context`, `matched_entities`,
+`matches` (`[{"id", "name", "archetype", "score"}]`), `signal`, `probed`, `snippet`.
 
 `--quiet-if-irrelevant` / `--no-quiet-if-irrelevant` (default: on when the
 surface resolves to a notification). `--no-probe` bypasses the pre-flight probe.
@@ -131,7 +151,7 @@ that subclasses `strand_splice.core.contract.BaseSplice`. It is discovered
 automatically (folders starting with `_` are ignored).
 
 ```python
-from strand_splice.core.capture import add_input_arguments, capture
+from strand_splice.core.capture import add_input_arguments, capture  # capture() -> CaptureResult
 from strand_splice.core.contract import BaseSplice, SpliceResult
 
 class Splice(BaseSplice):
@@ -142,12 +162,13 @@ class Splice(BaseSplice):
         add_input_arguments(parser)
 
     def run(self, args, ctx):
-        text = capture(args)
+        captured = capture(args)  # CaptureResult(text, source, mime_type)
+        data = {"input_source": captured.source, "snippet": captured.text}
         if ctx.dry_run:
-            return SpliceResult(text=f"[dry-run] would send: {text}")
-        reply = ctx.client.complete([{"role": "user", "content": text}],
+            return SpliceResult(text=f"[dry-run] would send: {captured.text}", data=data)
+        reply = ctx.client.complete([{"role": "user", "content": captured.text}],
                                     system_prompt="Reply in uppercase.")
-        return SpliceResult(text=reply)
+        return SpliceResult(text=reply, data=data)
 ```
 
 See `ARCHITECTURE.md` for design and `CONSTRAINTS.md` for the rules splices must follow.
