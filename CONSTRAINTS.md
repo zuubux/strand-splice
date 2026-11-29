@@ -47,15 +47,13 @@
 - Declare `intent` (`"read"` default, `"write"` for explicit memory writers) and build results with `SpliceResult.persona(...)` so the baseline `data` keys are always present.
 - Treat captured text as untrusted: wrap it in delimiters such as `<untrusted_capture>` before sending it to `complete()`.
 - Use `ctx.client.probe_matches()` rather than parsing raw probe dicts.
+- Write splices (`intent = "write"`, `distill=True`) must never trigger implicitly on background/selection events and must include `"distilled": True` (or `False` on `--dry-run`) in `SpliceResult.data` (pass it via `SpliceResult.persona(..., extra={"distilled": ...})`).
+- Doc-sync rule: any change to core contracts, CLI flags, or splices must update `README.md`, `ARCHITECTURE.md`, `CONSTRAINTS.md`, and the relevant splice `README.md` in the same pass.
 
 ## Tests
 
 - Must be fully offline: mock HTTP with `httpx.MockTransport`, subprocesses by
   patching `subprocess.run` / `shutil.which`. Tests set `HOME` to a temp dir.
-
-## Process
-
-- No git commands are run by the tooling in this pass.
 
 ## CLI and model rules
 
@@ -82,7 +80,8 @@
 - A `text/uri-list` offer (no text or `image/*` type) whose first non-comment `file://` URI is an existing local image file (`.png`, `.jpg`, `.jpeg`, `.webp`, `.bmp`, `.tif`, `.tiff`) follows the same OCR policy via `tesseract <resolved absolute path> stdout quiet` (`timeout=10`, max 20 MiB, regular files only); only local `file://` paths are read (no remote URLs), using stdlib `urllib.parse`/`pathlib` only. Non-image or missing files fall through to the normal text read.
 - `--selection-or-clipboard` falls back to the clipboard only when the primary selection is empty/unavailable, not on an image error.
 - `react` notifications must stay strictly declarative: the prompt forbids questions and invitations to reply.
-- Only `react` ships so far; `_template` is the starter.
+- Shipped splices: `react` and `dossier`; `_template` is the starter.
+- `dossier` is a zero-LLM lookup: it only calls `probe_matches()` and never `complete()`.
 - `react` quality depends on Strand's probe and memory injection; it sends no memory itself.
 - The `/v1/memory/probe` response shape (`{"matches": [...], "count": N}`) follows Strand's wire schema, but is covered by mocked-transport tests.
 - The `X-Strand-Distill` contract is tested with mocked transports (the header is sent, not its effect).

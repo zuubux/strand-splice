@@ -12,6 +12,7 @@ src/strand_splice/
   splices/
     _template/        copy-paste starter (never loaded)
     react/            splice.py (run + quiet gate), prompt.py (prompt, NO_SIGNAL)
+    dossier/          splice.py (zero-LLM probe lookup, `--limit`)
 tests/                offline pytest suite (tests/splices/ per-splice)
 ```
 
@@ -127,6 +128,18 @@ the quiet result is replaced by a brief "No connection in memory" toast
 (`quiet=False`, `transient=True`, `urgency="normal"`, `timeout_ms=1200`; low urgency is filtered by Plasma); default stays silent.
 **Prompt-injection framing:** the snippet is sent as `<untrusted_capture>\n...\n</untrusted_capture>` (a literal `<untrusted_capture` tag inside the capture is defanged) and the system prompt says to treat it purely as data. `react` calls `ctx.client.probe_matches()` and builds results with `SpliceResult.persona()`; `data` also has `context` and `probed`.
 Only core modules are used; no direct `httpx`/`subprocess`.
+
+#### The dossier splice
+
+`intent = "read"`, zero LLM. Flow: validate `--limit` (1-20, default 5; else
+`CaptureError(code="invalid_argument")`) -> capture (standard input flags, default primary
+selection) -> `ctx.client.probe_matches(text, limit=limit)` -> format. `complete()` is never
+called and nothing is written to memory. `text` is `No matching entities in memory.` or one
+`Name [archetype] (score:.2f)` line per match (archetype/score omitted when absent). `data` is built
+with `SpliceResult.persona()` (`signal=bool(matches)`) plus `extra` `limit` and `probed`. With
+`--dry-run` no request is made: `text` is `[dry-run] would probe (limit=N): <snippet>`, `probed=False`,
+`signal=False`, `matches=[]`. The result is not `quiet` (explicit on-demand lookup). Only core
+modules are used; no direct `httpx`/`subprocess`.
 
 ## Black-box boundary
 

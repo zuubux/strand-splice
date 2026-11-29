@@ -8,7 +8,7 @@ Wayland selection or clipboard), asks Strand for a completion, and delivers the
 result as a desktop notification or on stdout.
 
 Shipped splices: **`react`** (cross-reference highlighted text against Strand's
-memory). `_template` is a copy-paste starter for new ones.
+memory) and **`dossier`** (zero-LLM lookup of matching entities in memory). `_template` is a copy-paste starter for new ones.
 
 ## Install
 
@@ -133,6 +133,24 @@ Command or Script. Command: `splice react --selection` (use the full path to
 Highlight text, press the key; the selection is read without copying.
 See `src/strand_splice/splices/react/README.md`.
 
+### `dossier`
+
+Looks up entities in Strand's memory that match the captured text. It only calls
+`POST /v1/memory/probe` (via `probe_matches()`): no LLM, no `/v1/chat/completions`,
+nothing written to memory. `intent` is `"read"`; the result is never `quiet`, since it is an
+explicit lookup. `text` is one line per match, `Name [archetype] (score)`
+(e.g. `Keychron K2 Pro [system] (0.90)`), or `No matching entities in memory.`
+
+```sh
+splice dossier --text "Keychron"
+splice --json dossier --selection-or-clipboard --limit 10
+splice dossier --text "Keychron" --dry-run   # no Strand call
+```
+
+Accepts the standard input flags plus `--limit N` (1-20, default 5; otherwise `error_code`
+`invalid_argument`). `--json` carries the baseline Persona keys plus `limit` and `probed`.
+See `src/strand_splice/splices/dossier/README.md`.
+
 ### Ephemeral distillation (`distill`) and `probe()`
 
 `StrandClient.complete(..., distill=...)` maps to Strand's `X-Strand-Distill`
@@ -168,11 +186,13 @@ class Splice(BaseSplice):
         add_input_arguments(parser)
 
     def run(self, args, ctx):
-        captured = capture(args)  # CaptureResult(text, source, mime_type)
+        captured = capture(args, ctx.config.max_input_chars)  # CaptureResult(text, source, mime_type)
         base = {"input_source": captured.source, "snippet": captured.text}
         if ctx.dry_run:
             return SpliceResult.persona(f"[dry-run] would send: {captured.text}", signal=False, **base)
-        reply = ctx.client.complete([{"role": "user", "content": captured.text}],
+        # Captured text is untrusted: wrap it so the model treats it as data
+        wrapped = f"<untrusted_capture>{captured.text}</untrusted_capture>"
+        reply = ctx.client.complete([{"role": "user", "content": wrapped}],
                                     system_prompt="Reply in uppercase.", distill=False)
         return SpliceResult.persona(reply, **base)  # data: intent, input_source, signal, matched_entities, matches, snippet
 ```
