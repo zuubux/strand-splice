@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import importlib
 import pkgutil
 import sys
@@ -37,19 +38,32 @@ def discover_splices(package: ModuleType | str = "strand_splice.splices") -> dic
     return found
 
 
+def _add_global_flags(parser: argparse.ArgumentParser, *, trailing: bool) -> None:
+    """Add global flags. On subparsers (`trailing=True`) defaults are suppressed so
+    a flag given before the subcommand is not overwritten by the subparser default."""
+    def d(value):
+        return argparse.SUPPRESS if trailing else value
+
+    parser.add_argument("--surface", choices=["auto", "notify", "stdout"], default=d("auto"),
+                        help="Where to deliver output (default: auto)")
+    parser.add_argument("--json", action="store_true", default=d(False), help="Emit JSON on stdout")
+    parser.add_argument("--dry-run", action="store_true", default=d(False),
+                        help="Do not call Strand; show what would happen")
+    parser.add_argument("--model", default=d(None), metavar="NAME",
+                        help="Model to request (overrides configured default)")
+
+
 def build_parser(splices: dict[str, BaseSplice]) -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="splice", description="Strand Splice: tools on top of Strand.")
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
-    parser.add_argument("--surface", choices=["auto", "notify", "stdout"], default="auto",
-                        help="Where to deliver output (default: auto)")
-    parser.add_argument("--json", action="store_true", help="Emit JSON on stdout")
-    parser.add_argument("--dry-run", action="store_true", help="Do not call Strand; show what would happen")
+    _add_global_flags(parser, trailing=False)
     sub = parser.add_subparsers(dest="splice_name", metavar="SPLICE",
                                 title="splices" if splices else None)
     for name in sorted(splices):
         s = splices[name]
         sp = sub.add_parser(name, help=s.description, description=s.description)
         s.configure_parser(sp)
+        _add_global_flags(sp, trailing=True)
     return parser
 
 
@@ -65,6 +79,8 @@ def main(argv: Sequence[str] | None = None, splices: dict[str, BaseSplice] | Non
         return 0
 
     config = load_config()
+    if args.model:
+        config = dataclasses.replace(config, model=args.model)
     ctx = SpliceContext(
         config=config,
         dry_run=args.dry_run,

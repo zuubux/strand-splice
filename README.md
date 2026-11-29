@@ -1,7 +1,9 @@
 # strand-splice
 
 Small, single-purpose command-line tools ("splices") that run on top of a local
-Strand daemon. Each splice captures some input (text, stdin, the
+Strand daemon. strand-splice is a pure black-box consumer of Strand's UNIX socket
+API: it never imports Strand code and never reads Strand's config files or
+database. Each splice captures some input (text, stdin, the
 Wayland selection or clipboard), asks Strand for a completion, and delivers the
 result as a desktop notification or on stdout.
 
@@ -24,7 +26,14 @@ Optional system tools: `wl-paste` (wl-clipboard) for `--primary` / `--selection`
 ## Usage
 
 ```
-splice [--surface {auto,notify,stdout}] [--json] [--dry-run] SPLICE [splice options]
+splice [--surface {auto,notify,stdout}] [--json] [--dry-run] [--model NAME] SPLICE [splice options]
+```
+
+Global flags may be placed before **or** after the splice name, e.g.
+`splice --surface stdout react --selection` and
+`splice react --selection --surface stdout` are equivalent.
+
+```
 ```
 
 | Flag | Meaning |
@@ -32,6 +41,7 @@ splice [--surface {auto,notify,stdout}] [--json] [--dry-run] SPLICE [splice opti
 | `--surface` | `auto` (default): stdout on a TTY, otherwise notification with stdout fallback. `notify`: notification, falling back to stdout if unavailable. `stdout`: always print. |
 | `--json` | Print `{"ok", "title", "text", ...}` as JSON on stdout (implies stdout). |
 | `--dry-run` | Passed to splices via the context: do not call Strand. |
+| `--model` | Model for this run; overrides any Splice-configured model. If no model is set anywhere, `"model"` is omitted and Strand uses its own `model_default`. |
 
 Exit codes: `0` success, `1` input or Strand error (message on stderr), `2` usage error, `130` interrupted.
 
@@ -42,8 +52,15 @@ Exit codes: `0` success, `1` input or Strand error (message on stderr), `2` usag
 | `STRAND_SOCKET_PATH` | Unix socket of the Strand daemon (highest priority) |
 | `$XDG_RUNTIME_DIR/strand/strand.sock` | Default socket, used if it exists |
 | `STRAND_HOST` / `STRAND_PORT` | TCP fallback (default `http://127.0.0.1:8088`) |
-| `STRAND_API_KEY`, else `~/.config/strand/config.json` (`api_key`) | Optional bearer token |
-| `~/.config/strand-splice/config.json` | Splice's own settings (`timeout` seconds, plus per-splice keys) |
+| `STRAND_API_KEY`, else `api_key` in `~/.config/strand-splice/config.json` | Optional bearer token (usually unnecessary over the UDS, which relies on POSIX 0600 permissions) |
+| `--model NAME` | Default model for one run (highest priority) |
+| `STRAND_SPLICE_MODEL` | Default model (overridden only by `--model`) |
+| `~/.config/strand-splice/config.json` | Splice's own settings (`model`, `api_key`, `timeout` seconds, plus per-splice keys) |
+
+Model precedence: `--model` > `STRAND_SPLICE_MODEL` > `model` in the splice
+config > none. `"model"` is only included in `/v1/chat/completions` requests when
+explicitly overridden this way; otherwise it is omitted and Strand falls back to
+its configured `model_default`. strand-splice never reads `~/.config/strand/`.
 
 ## Splices
 
@@ -51,17 +68,21 @@ Exit codes: `0` success, `1` input or Strand error (message on stderr), `2` usag
 
 Captures highlighted text (Wayland primary selection by default) and asks Strand
 whether it impacts, updates, solves or contradicts anything in its working
-memory. A concrete tie is shown as a 1-3 sentence notification; otherwise Strand
-answers `[NO_SIGNAL]` and the notification is suppressed.
+memory using two-stage retrieval. Stage 1 calls `POST /v1/memory/probe`; if no
+matches come back, it returns `[NO_SIGNAL]` immediately without any LLM call. Stage 2
+(only on a match) asks `/v1/chat/completions` for a 1-3 sentence connection. A
+non-tie is `[NO_SIGNAL]` and the notification is suppressed.
 
 ```sh
 splice react --selection            # or --clipboard / --text "..." / --stdin
 splice react --selection --dry-run  # show the captured snippet, no Strand call
+splice react --selection --no-probe # skip the probe gate, always ask the LLM
 splice --json react --selection     # {"ok", "text", "signal", "snippet", ...}
 ```
 
 `--quiet-if-irrelevant` / `--no-quiet-if-irrelevant` (default: on when the
-surface resolves to a notification). `--json` and stdout always print the
+surface resolves to a notification). `--no-probe` bypasses the pre-flight probe.
+`--json` and stdout always print the
 result, including `[NO_SIGNAL]`.
 
 **KDE Plasma shortcut:** System Settings > Keyboard > Shortcuts > Add New >
@@ -70,12 +91,15 @@ Command or Script. Command: `splice react --selection` (use the full path to
 Highlight text, press the key; the selection is read without copying.
 See `src/strand_splice/splices/react/README.md`.
 
-### Ephemeral distillation (`distill`)
+### Ephemeral distillation (`distill`) and `probe()`
 
 `StrandClient.complete(..., distill=...)` maps to Strand's `X-Strand-Distill`
 header: `False` -> `false` (ephemeral, nothing distilled into `memory.db`),
 `True` -> `true`, `None` (default) -> header omitted so Strand's default applies.
 `react` always sends `distill=False`, so hotkey probes never pollute memory.
+
+`StrandClient.probe(query, *, limit=5)` calls `POST /v1/memory/probe` with
+`{"query", "limit"}` and returns the decoded JSON dict (e.g. `{"matches": [...], "count": N}`).
 
 ## Writing a splice
 

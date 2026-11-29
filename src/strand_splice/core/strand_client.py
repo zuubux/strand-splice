@@ -75,6 +75,17 @@ class StrandClient:
             f"Cannot reach Strand daemon ({type(last).__name__}: {last}). Is it running?"
         ) from last
 
+    @staticmethod
+    def _raise_for_status(resp: httpx.Response) -> None:
+        if resp.status_code >= 500:
+            raise StrandUpstreamError(
+                f"Strand/upstream error {resp.status_code}: {resp.text[:300]}"
+            )
+        if resp.status_code >= 400:
+            raise StrandRequestError(
+                f"Strand rejected request {resp.status_code}: {resp.text[:300]}"
+            )
+
     def health(self) -> bool:
         """True if the daemon answers GET /health with a 2xx."""
         try:
@@ -101,22 +112,42 @@ class StrandClient:
         msgs = list(messages)
         if system_prompt:
             msgs.insert(0, {"role": "system", "content": system_prompt})
+        resolved = model or self._config.model
         payload: dict[str, Any] = {"messages": msgs, "stream": False}
-        if model:
-            payload["model"] = model
+        if resolved:
+            # Only an explicit Splice override is sent; otherwise Strand applies
+            # its own configured `model_default`.
+            payload["model"] = resolved
         resp = self._request(
             "POST",
             "/v1/chat/completions",
             json=payload,
             headers=self._headers(session_id or new_session_id(), distill),
         )
-        if resp.status_code >= 500:
-            raise StrandUpstreamError(
-                f"Strand/upstream error {resp.status_code}: {resp.text[:300]}"
-            )
-        if resp.status_code >= 400:
-            raise StrandRequestError(f"Strand rejected request {resp.status_code}: {resp.text[:300]}")
+        self._raise_for_status(resp)
         try:
             return resp.json()["choices"][0]["message"]["content"] or ""
         except (ValueError, KeyError, IndexError, TypeError) as exc:
             raise StrandUpstreamError("Malformed completion response from Strand") from exc
+
+
+    def probe(self, query: str, *, limit: int = 5) -> dict[str, Any]:
+        """POST /v1/memory/probe: cheap memory lookup, no LLM call.
+
+        Returns the decoded JSON object (e.g. ``{"matches": [...], "count": N}``). Never
+        sends ``X-Strand-Allow-Private``.
+        """
+        resp = self._request(
+            "POST",
+            "/v1/memory/probe",
+            json={"query": query, "limit": limit},
+            headers=self._headers(),
+        )
+        self._raise_for_status(resp)
+        try:
+            data = resp.json()
+        except ValueError as exc:
+            raise StrandUpstreamError("Malformed probe response from Strand") from exc
+        if not isinstance(data, dict):
+            raise StrandUpstreamError("Malformed probe response from Strand")
+        return data

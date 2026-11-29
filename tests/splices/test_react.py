@@ -18,9 +18,11 @@ def env(tmp_path, monkeypatch):
     """Fake HOME, fake wl-paste/notify-send, mocked Strand. Returns recorder dict."""
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.delenv("STRAND_SOCKET_PATH", raising=False)
+    monkeypatch.setenv("STRAND_SPLICE_MODEL", "test-model")
     monkeypatch.setenv("WAYLAND_DISPLAY", "wayland-0")
     rec = {"cmds": [], "requests": [], "headers": [], "reply": "x",
-           "selection": "highlighted M3 bolt"}
+           "selection": "highlighted M3 bolt", "probes": [], "paths": [],
+           "matches": [{"name": "M3 bolt"}]}
 
     monkeypatch.setattr(capture.shutil, "which", lambda n: f"/usr/bin/{n}")
 
@@ -32,6 +34,10 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setattr(subprocess, "run", fake_run)
 
     def handler(request):
+        rec["paths"].append(request.url.path)
+        if request.url.path == "/v1/memory/probe":
+            rec["probes"].append(json.loads(request.content))
+            return httpx.Response(200, json={"matches": rec["matches"], "count": len(rec["matches"])})
         rec["requests"].append(json.loads(request.content))
         rec["headers"].append(request.headers)
         return httpx.Response(200, json={"choices": [{"message": {"content": rec["reply"]}}]})
@@ -139,3 +145,79 @@ def test_empty_selection_is_input_error(env, monkeypatch, capsys):
     assert run(["--surface", "notify", "react", "--selection"]) == 1
     assert "Input error" in capsys.readouterr().err
     assert env["requests"] == []
+
+
+def test_trailing_flags_and_model_override(env):
+    assert run(["react", "--selection", "--surface", "stdout", "--model", "other"]) == 0
+    assert env["requests"][0]["model"] == "other"
+
+
+def test_default_model_sent(env):
+    assert run(["--surface", "stdout", "react", "--selection"]) == 0
+    assert env["requests"][0]["model"] == "test-model"
+
+
+def completions(rec):
+    return [p for p in rec["paths"] if p == "/v1/chat/completions"]
+
+
+def test_probe_called_before_completion(env):
+    assert run(["--surface", "stdout", "react", "--text", "M3 bolts"]) == 0
+    assert env["paths"] == ["/v1/memory/probe", "/v1/chat/completions"]
+    assert env["probes"] == [{"query": "M3 bolts", "limit": 5}]
+
+
+def test_empty_probe_short_circuits(env, capsys):
+    env["matches"] = []
+    assert run(["--json", "react", "--selection"]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["text"] == NO_SIGNAL
+    assert payload["signal"] is False
+    assert payload["probed"] is True and payload["matched_entities"] == 0
+    assert completions(env) == [] and env["requests"] == []
+
+
+def test_empty_probe_quiet_notification_suppressed(env):
+    env["matches"] = []
+    assert run(["--surface", "notify", "react", "--selection"]) == 0
+    assert notifications(env) == [] and completions(env) == []
+
+
+def test_empty_probe_no_quiet_flag_notifies(env):
+    env["matches"] = []
+    run(["--surface", "notify", "react", "--selection", "--no-quiet-if-irrelevant"])
+    assert len(notifications(env)) == 1 and completions(env) == []
+
+
+def test_empty_probe_stdout_prints_no_signal(env, capsys):
+    env["matches"] = []
+    assert run(["--surface", "stdout", "react", "--selection"]) == 0
+    assert capsys.readouterr().out.strip() == NO_SIGNAL
+
+
+def test_matched_probe_proceeds_with_metadata(env, capsys):
+    env["matches"] = [{"name": "a"}, {"name": "b"}]
+    env["reply"] = "Contradicts your M4 note."
+    assert run(["--json", "react", "--selection"]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["signal"] is True
+    assert payload["probed"] is True and payload["matched_entities"] == 2
+    assert len(completions(env)) == 1
+    assert env["headers"][0]["x-strand-distill"] == "false"
+
+
+def test_no_probe_flag_skips_probe(env):
+    env["matches"] = []
+    assert run(["--surface", "stdout", "react", "--selection", "--no-probe"]) == 0
+    assert env["paths"] == ["/v1/chat/completions"] and env["probes"] == []
+
+
+def test_dry_run_does_not_probe(env):
+    assert run(["--dry-run", "--surface", "stdout", "react", "--selection"]) == 0
+    assert env["paths"] == []
+
+
+def test_no_model_omits_model_field(env, monkeypatch):
+    monkeypatch.delenv("STRAND_SPLICE_MODEL")
+    assert run(["--surface", "stdout", "react", "--selection"]) == 0
+    assert "model" not in env["requests"][0]

@@ -17,7 +17,10 @@ class Echo(BaseSplice):
         parser.add_argument("--text", default="hi")
 
     def run(self, args, ctx):
-        return SpliceResult(text=f"{args.text}|dry={ctx.dry_run}", data={"surface": ctx.surface})
+        return SpliceResult(
+            text=f"{args.text}|dry={ctx.dry_run}",
+            data={"surface": ctx.surface, "model": ctx.config.model},
+        )
 
 
 class Failing(BaseSplice):
@@ -104,3 +107,77 @@ def test_strand_error_returns_1(capsys):
     rc = cli.main(["fail"], splices={"fail": Failing()})
     assert rc == 1
     assert "daemon down" in capsys.readouterr().err
+
+
+def test_global_flags_after_subcommand(capsys):
+    rc = cli.main(["echo", "--text", "yo", "--surface", "stdout", "--json", "--dry-run"],
+                  splices={"echo": Echo()})
+    assert rc == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["text"] == "yo|dry=True" and payload["surface"] == "stdout"
+
+
+def test_global_flags_before_subcommand_not_clobbered(capsys):
+    rc = cli.main(["--surface", "stdout", "--json", "echo"], splices={"echo": Echo()})
+    assert rc == 0
+    assert json.loads(capsys.readouterr().out)["surface"] == "stdout"
+
+
+def test_model_flag_overrides_and_strand_config_ignored(tmp_path, monkeypatch, capsys):
+    monkeypatch.delenv("STRAND_SPLICE_MODEL", raising=False)
+    d = tmp_path / ".config" / "strand"
+    d.mkdir(parents=True)
+    (d / "config.json").write_text(json.dumps({"upstream_model": "fallback"}))
+    cli.main(["--json", "echo"], splices={"echo": Echo()})
+    assert json.loads(capsys.readouterr().out)["model"] is None
+    cli.main(["echo", "--json", "--model", "cli-model"], splices={"echo": Echo()})
+    assert json.loads(capsys.readouterr().out)["model"] == "cli-model"
+    cli.main(["--model", "pre", "echo", "--json"], splices={"echo": Echo()})
+    assert json.loads(capsys.readouterr().out)["model"] == "pre"
+
+
+def test_model_precedence_cli_env_splice_config(tmp_path, monkeypatch, capsys):
+    monkeypatch.delenv("STRAND_SPLICE_MODEL", raising=False)
+    d = tmp_path / ".config" / "strand-splice"
+    d.mkdir(parents=True)
+    (d / "config.json").write_text(json.dumps({"model": "from-file"}))
+    cli.main(["--json", "echo"], splices={"echo": Echo()})
+    assert json.loads(capsys.readouterr().out)["model"] == "from-file"
+    monkeypatch.setenv("STRAND_SPLICE_MODEL", "from-env")
+    cli.main(["--json", "echo"], splices={"echo": Echo()})
+    assert json.loads(capsys.readouterr().out)["model"] == "from-env"
+    cli.main(["--json", "--model", "from-flag", "echo"], splices={"echo": Echo()})
+    assert json.loads(capsys.readouterr().out)["model"] == "from-flag"
+
+
+def test_complete_without_model_omits_model_field(monkeypatch, capsys):
+    import httpx
+
+    from strand_splice.core.strand_client import StrandClient
+
+    monkeypatch.delenv("STRAND_SPLICE_MODEL", raising=False)
+    bodies = []
+
+    def handler(req):
+        bodies.append(json.loads(req.content))
+        return httpx.Response(200, json={"choices": [{"message": {"content": "ok"}}]})
+
+    monkeypatch.setattr(
+        cli, "StrandClient",
+        lambda config: StrandClient(config, transport=httpx.MockTransport(handler)),
+    )
+
+    class Calls(BaseSplice):
+        name = "calls"
+        description = "calls client"
+
+        def configure_parser(self, parser):
+            pass
+
+        def run(self, args, ctx):
+            return SpliceResult(text=ctx.client.complete([]))
+
+    assert cli.main(["--surface", "stdout", "calls"], splices={"calls": Calls()}) == 0
+    assert "model" not in bodies[0]
+    assert cli.main(["--surface", "stdout", "--model", "m", "calls"], splices={"calls": Calls()}) == 0
+    assert bodies[1]["model"] == "m"

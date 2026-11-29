@@ -8,18 +8,25 @@ splice react --clipboard
 splice react --text "M3 bolts are 12mm"
 printf 'text' | splice react --stdin
 splice react --selection --dry-run
+splice react --selection --no-probe   # skip the probe gate
 splice --json react --selection
 ```
 
 ## Behaviour
 
+- **Two-stage retrieval:** first `POST /v1/memory/probe` with the snippet. If
+  `matches` is empty, `react` returns `[NO_SIGNAL]` at once (`signal: false`,
+  `probed: true`, `matched_entities: 0`) without calling
+  `/v1/chat/completions`, so no LLM tokens are spent. If one or more matches
+  are returned, it proceeds to the completion below (`data.matched_entities` = count).
+  `--no-probe` bypasses the gate. `--dry-run` calls neither.
 - `prompt.py` tells the model (which receives Strand's injected memory delta)
   to check whether the snippet impacts, updates, solves or contradicts a known
   project, part, preference or prior conversation. Concrete tie: 1-3 peer-level
   sentences. Otherwise exactly `[NO_SIGNAL]`.
 - **Quiet gate:** `--quiet-if-irrelevant` (default on when the surface resolves
   to `notify`; `--no-quiet-if-irrelevant` to disable) suppresses the
-  notification on `[NO_SIGNAL]`. With `--json` or stdout, the result is always
+  notification on `[NO_SIGNAL]` (including the probe short-circuit). With `--json` or stdout, the result is always
   printed (`text: "[NO_SIGNAL]"`, `signal: false`).
 - **Ephemeral:** every request carries `X-Strand-Distill: false` (via
   `complete(..., distill=False)`), so highlighted-snippet checks, including

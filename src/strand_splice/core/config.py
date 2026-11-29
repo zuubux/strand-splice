@@ -1,7 +1,8 @@
 """Configuration resolution.
 
-Everything here is read-only with respect to Strand: we only *read* Strand's
-config file (if readable) to pick up an optional bearer token.
+strand-splice is a black-box consumer of Strand's UNIX socket API. It never
+reads Strand's config files or database paths: every setting comes from the
+environment, CLI flags, or strand-splice's own config file.
 """
 
 from __future__ import annotations
@@ -18,15 +19,6 @@ DEFAULT_PORT = 8088
 
 def _home() -> Path:
     return Path(os.path.expanduser("~"))
-
-
-def strand_config_path() -> Path:
-    return _home() / ".config" / "strand" / "config.json"
-
-
-def strand_db_uri() -> str:
-    """Read-only SQLite URI for Strand's memory DB (never opened for write)."""
-    return f"file:{_home() / '.config' / 'strand' / 'memory.db'}?mode=ro"
 
 
 def splice_config_path() -> Path:
@@ -46,12 +38,9 @@ class Config:
     socket_path: str | None
     tcp_url: str
     api_key: str | None = None
+    model: str | None = None
     timeout: float = 120.0
     splice: dict[str, Any] = field(default_factory=dict)
-
-    @property
-    def db_uri(self) -> str:
-        return strand_db_uri()
 
 
 def resolve_socket_path(env: Mapping[str, str]) -> str | None:
@@ -73,15 +62,31 @@ def resolve_tcp_url(env: Mapping[str, str]) -> str:
     return f"http://{host}:{port}"
 
 
-def resolve_api_key(env: Mapping[str, str], strand_cfg: Mapping[str, Any]) -> str | None:
+def resolve_api_key(env: Mapping[str, str], splice_cfg: Mapping[str, Any]) -> str | None:
+    """STRAND_API_KEY > splice config `api_key` > None (UDS uses 0600 perms)."""
     key = env.get("STRAND_API_KEY")
     if key:
         return key
-    for name in ("api_key", "STRAND_API_KEY"):
-        value = strand_cfg.get(name)
-        if isinstance(value, str) and value:
-            return value
+    return _str_value(splice_cfg, "api_key")
+
+
+def _str_value(cfg: Mapping[str, Any], *names: str) -> str | None:
+    for name in names:
+        value = cfg.get(name)
+        if isinstance(value, str) and value.strip():
+            return value.strip()
     return None
+
+
+def resolve_model(env: Mapping[str, str], splice_cfg: Mapping[str, Any]) -> str | None:
+    """Splice override: STRAND_SPLICE_MODEL > splice config `model` > None.
+
+    (The --model CLI flag is applied on top by the CLI.) None means Strand's own
+    `model_default` applies."""
+    explicit = env.get("STRAND_SPLICE_MODEL")
+    if explicit and explicit.strip():
+        return explicit.strip()
+    return _str_value(splice_cfg, "model")
 
 
 def load_config(env: Mapping[str, str] | None = None) -> Config:
@@ -93,7 +98,8 @@ def load_config(env: Mapping[str, str] | None = None) -> Config:
     return Config(
         socket_path=resolve_socket_path(env),
         tcp_url=resolve_tcp_url(env),
-        api_key=resolve_api_key(env, _load_json(strand_config_path())),
+        api_key=resolve_api_key(env, splice_cfg),
+        model=resolve_model(env, splice_cfg),
         timeout=float(timeout),
         splice=splice_cfg,
     )

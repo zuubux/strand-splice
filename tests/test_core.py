@@ -23,7 +23,7 @@ def fake_home(tmp_path, monkeypatch):
 
 
 def make_cfg(**kw):
-    base = dict(socket_path=None, tcp_url="http://127.0.0.1:8088", api_key=None)
+    base = dict(socket_path=None, tcp_url="http://127.0.0.1:8088", api_key=None, model="test-model")
     base.update(kw)
     return cfgmod.Config(**base)
 
@@ -47,12 +47,36 @@ def test_tcp_defaults_and_env():
     assert cfgmod.resolve_tcp_url({"STRAND_HOST": "h", "STRAND_PORT": "1"}) == "http://h:1"
 
 
-def test_api_key_env_then_file(fake_home):
-    p = fake_home / ".config" / "strand"
-    p.mkdir(parents=True)
-    (p / "config.json").write_text(json.dumps({"api_key": "filekey"}))
+def test_api_key_env_then_splice_config(fake_home):
+    _write(fake_home / ".config" / "strand-splice" / "config.json", {"api_key": "filekey"})
     assert cfgmod.load_config({}).api_key == "filekey"
     assert cfgmod.load_config({"STRAND_API_KEY": "envkey"}).api_key == "envkey"
+
+
+def test_api_key_none_by_default():
+    assert cfgmod.load_config({}).api_key is None
+
+
+def test_strand_internal_config_and_db_helpers_removed():
+    assert not hasattr(cfgmod, "strand_db_uri")
+    assert not hasattr(cfgmod, "strand_config_path")
+    assert not hasattr(cfgmod.Config, "db_uri")
+
+
+def test_never_reads_strand_config(fake_home, monkeypatch):
+    _write(fake_home / ".config" / "strand" / "config.json",
+           {"api_key": "leak", "upstream_model": "up", "model": "plain"})
+    opened = []
+    real = cfgmod.Path.read_text
+
+    def spy(self, *a, **kw):
+        opened.append(str(self))
+        return real(self, *a, **kw)
+
+    monkeypatch.setattr(cfgmod.Path, "read_text", spy)
+    c = cfgmod.load_config({})
+    assert c.api_key is None and c.model is None
+    assert not any("/.config/strand/" in p for p in opened)
 
 
 def test_config_tolerates_bad_files(fake_home):
@@ -61,10 +85,6 @@ def test_config_tolerates_bad_files(fake_home):
     (p / "config.json").write_text("{not json")
     c = cfgmod.load_config({})
     assert c.api_key is None and c.splice == {}
-
-
-def test_db_uri_read_only():
-    assert cfgmod.strand_db_uri().endswith("memory.db?mode=ro")
 
 
 # ---- client ----
@@ -153,3 +173,100 @@ def test_unreachable_and_health_false():
 def test_health_true():
     c = StrandClient(make_cfg(), transport=httpx.MockTransport(lambda r: httpx.Response(200, json={})))
     assert c.health() is True
+
+
+# ---- model resolution ----
+def _write(path, data):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data))
+
+
+def test_model_precedence(fake_home):
+    _write(fake_home / ".config" / "strand" / "config.json", {"upstream_model": "up"})
+    assert cfgmod.load_config({}).model is None
+    _write(fake_home / ".config" / "strand-splice" / "config.json", {"model": "own"})
+    assert cfgmod.load_config({}).model == "own"
+    assert cfgmod.load_config({"STRAND_SPLICE_MODEL": "env"}).model == "env"
+
+
+def test_model_none_when_unconfigured():
+    assert cfgmod.load_config({}).model is None
+
+
+def test_complete_uses_config_model_and_override():
+    bodies = []
+
+    def handler(req):
+        bodies.append(json.loads(req.content))
+        return httpx.Response(200, json={"choices": [{"message": {"content": "x"}}]})
+
+    c = StrandClient(make_cfg(model="cfg"), transport=httpx.MockTransport(handler))
+    c.complete([])
+    c.complete([], model="override")
+    assert [b["model"] for b in bodies] == ["cfg", "override"]
+
+
+def test_complete_omits_model_when_no_override():
+    bodies = []
+
+    def handler(req):
+        bodies.append(json.loads(req.content))
+        return httpx.Response(200, json={"choices": [{"message": {"content": "x"}}]})
+
+    c = StrandClient(make_cfg(model=None), transport=httpx.MockTransport(handler))
+    assert c.complete([]) == "x"
+    assert "model" not in bodies[0]
+
+
+# ---- probe ----
+def test_probe_request_shape_and_parse():
+    seen = {}
+
+    def handler(req):
+        seen["req"] = req
+        return httpx.Response(200, json={"matches": [{"name": "M3"}], "count": 1})
+
+    c = StrandClient(make_cfg(api_key="k"), transport=httpx.MockTransport(handler))
+    assert c.probe("bolt", limit=3) == {"matches": [{"name": "M3"}], "count": 1}
+    req = seen["req"]
+    assert req.method == "POST" and req.url.path == "/v1/memory/probe"
+    assert json.loads(req.content) == {"query": "bolt", "limit": 3}
+    assert req.headers["content-type"] == "application/json"
+    assert req.headers["authorization"] == "Bearer k"
+    assert "x-strand-allow-private" not in req.headers
+
+
+def test_probe_default_limit_and_no_auth():
+    seen = {}
+
+    def handler(req):
+        seen["req"] = req
+        return httpx.Response(200, json={"matches": [], "count": 0})
+
+    StrandClient(make_cfg(), transport=httpx.MockTransport(handler)).probe("q")
+    assert json.loads(seen["req"].content)["limit"] == 5
+    assert "authorization" not in seen["req"].headers
+
+
+@pytest.mark.parametrize("status,exc", [(502, StrandUpstreamError), (401, StrandRequestError)])
+def test_probe_error_classification(status, exc):
+    t = httpx.MockTransport(lambda r: httpx.Response(status, text="boom"))
+    with pytest.raises(exc):
+        StrandClient(make_cfg(), transport=t).probe("q")
+
+
+def test_probe_unreachable():
+    def boom(r):
+        raise httpx.ConnectError("refused")
+
+    with pytest.raises(StrandUnreachableError):
+        StrandClient(make_cfg(), transport=httpx.MockTransport(boom)).probe("q")
+
+
+def test_probe_malformed_body():
+    t = httpx.MockTransport(lambda r: httpx.Response(200, text="not json"))
+    with pytest.raises(StrandUpstreamError):
+        StrandClient(make_cfg(), transport=t).probe("q")
+    t = httpx.MockTransport(lambda r: httpx.Response(200, json=[1]))
+    with pytest.raises(StrandUpstreamError):
+        StrandClient(make_cfg(), transport=t).probe("q")

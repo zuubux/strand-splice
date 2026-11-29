@@ -31,6 +31,11 @@ class Splice(BaseSplice):
                  "(default: on when output goes to a notification)",
         )
 
+        parser.add_argument(
+            "--no-probe", dest="no_probe", action="store_true",
+            help="Skip the pre-flight POST /v1/memory/probe gate and always ask for a completion",
+        )
+
     def run(self, args: argparse.Namespace, ctx: SpliceContext) -> SpliceResult:
         if any(getattr(args, f, None) for f in _INPUT_FLAGS if f != "text") or args.text is not None:
             snippet = capture(args)
@@ -44,20 +49,39 @@ class Splice(BaseSplice):
                 data={"dry_run": True, "snippet": snippet},
             )
 
-        # Read-only probe: distill=False keeps it ephemeral (no memory.db pollution).
+        quiet_opt = args.quiet_if_irrelevant
+        if quiet_opt is None:
+            quiet_opt = resolve_surface(ctx.surface, ctx.json_output) == "notify"
+
+        data: dict = {"snippet": snippet}
+        if not args.no_probe:
+            # Stage 1: cheap memory probe. No matches -> no LLM call.
+            # Strand's wire schema is {"matches": [...], "count": N}.
+            probe_res = ctx.client.probe(snippet)
+            matches = probe_res.get("matches", [])
+            if not isinstance(matches, list):
+                matches = []
+            matched = len(matches)
+            if matched == 0:
+                return SpliceResult(
+                    text=NO_SIGNAL,
+                    title=TITLE,
+                    data={"signal": False, "snippet": snippet,
+                          "probed": True, "matched_entities": 0},
+                    quiet=bool(quiet_opt),
+                )
+            data.update(probed=True, matched_entities=matched)
+
+        # Stage 2: read-only synthesis; distill=False keeps it ephemeral.
         reply = ctx.client.complete(
             build_messages(snippet), system_prompt=SYSTEM_PROMPT, distill=False
         ).strip()
         no_signal = is_no_signal(reply) or not reply
 
-        quiet_opt = args.quiet_if_irrelevant
-        if quiet_opt is None:
-            quiet_opt = resolve_surface(ctx.surface, ctx.json_output) == "notify"
-
         text = NO_SIGNAL if no_signal else reply
         return SpliceResult(
             text=text,
             title=TITLE,
-            data={"signal": not no_signal, "snippet": snippet},
+            data={**data, "signal": not no_signal},
             quiet=bool(quiet_opt and no_signal),
         )
