@@ -140,8 +140,13 @@ edge. Strand omits the matched entity from each edge (incoming: only `source`, `
 `target`, `source=None`), so: only `source` (or `target` is the entity) -> `<- relation: source`; only `target` (or
 `source` is the entity) -> `-> relation: target`; the `source -[relation]-> target` fallback is used only when both
 are set and neither matches the entity (by id or case-insensitive name). `(weight, conf)` is appended when present.
-`--compact` keeps one `Name [archetype] (score:.2f)` line per match. `data` is built
-with `SpliceResult.persona()` (`signal=bool(matches)`) plus `extra` `limit`, `probed` and `compact`;
+`--compact` keeps one `Name [archetype] (score:.2f)` line per match. Client-side filters
+(`--min-score`, `--min-confidence`, repeatable `--archetype`) are validated up front (non-finite, negative
+score, confidence outside 0..1 or blank archetype -> `CaptureError(code="invalid_argument")`). When any is active the
+probe uses `limit=20` (`MAX_LIMIT`) instead of `--limit`, matches with a missing score/confidence are dropped for the
+corresponding threshold, archetypes compare case-insensitively after trimming, and the result is sliced to `--limit`.
+`data` is built with `SpliceResult.persona()` (`signal=bool(filtered_matches)`, `matched_entities=len(filtered_matches)`)
+plus `extra` `limit`, `probed`, `compact`, `min_score`, `min_confidence` and `archetypes` (normalised lowercase list);
 `matches` always carries the full graph context regardless of `--compact`. With
 `--dry-run` no request is made: `text` is `[dry-run] would probe (limit=N): <snippet>`, `probed=False`,
 `signal=False`, `matches=[]`. The result is not `quiet` (explicit on-demand lookup). Only core

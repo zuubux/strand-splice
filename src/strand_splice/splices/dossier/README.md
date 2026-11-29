@@ -25,6 +25,17 @@ splice dossier --text "Keychron" --dry-run   # no Strand call
 | `--no-ocr` | Never OCR an image clipboard |
 | `--compact` | One line per entity; omit summary and relationships from `text` (`--json` still has them) |
 | `--limit N` | Maximum matches to return, `1`-`20` (default `5`). Out of range fails with `error_code` `invalid_argument` (exit 1) |
+| `--min-score FLOAT` | Keep only matches whose `score` is present and `>=` FLOAT. Must be finite and `>= 0` |
+| `--min-confidence FLOAT` | Keep only matches whose `confidence` is present and `>=` FLOAT. Must be finite, `0.0`-`1.0` |
+| `--archetype NAME` | Keep only matches of this archetype (case-insensitive, trimmed; repeatable, any may match). Blank fails |
+
+Invalid filter values fail with `error_code` `invalid_argument` (exit 1). Filters are applied client-side: when any is
+active, `dossier` probes with `limit=20`, filters, then slices to `--limit`. If every hit is filtered out the result is
+`No matching entities in memory.` with `signal: false`, `probed: true`.
+
+```sh
+splice --json dossier --text "Keychron" --min-score 0.6 --min-confidence 0.5 --archetype system --archetype person
+```
 
 Global flags (`--json`, `--surface`, `--dry-run`) work as for every splice.
 
@@ -52,10 +63,11 @@ With `--compact`: one line per match, `Name [archetype] (score)`, e.g. `Keychron
 
 `--json` `data` fields (built with `SpliceResult.persona()`; identical keys for every outcome):
 `intent` (`"read"`), `input_source` (`text`/`stdin`/`selection`/`clipboard`/`image-ocr`),
-`signal` (true when there is at least one match), `matched_entities`,
+`signal` (true when there is at least one match after filtering), `matched_entities` (filtered count),
 `matches` (`[{"id", "name", "archetype", "score", "summary", "confidence", "edges"}]`, edges being
 `{"relation", "source", "target", "weight", "confidence"}`; missing values are `null`/`[]`; malformed edges are dropped),
-`snippet`, `limit`, `probed`, `compact`. The graph context is kept regardless of `--compact`.
+`snippet`, `limit`, `probed`, `compact`, `min_score` (`null` if unset), `min_confidence` (`null` if unset),
+`archetypes` (normalised lowercase list, `[]` if unset). The graph context is kept regardless of `--compact`.
 
 `--dry-run` makes no HTTP request: `text` is `[dry-run] would probe (limit=N): <snippet>`,
 `probed: false`, `signal: false`, `matches: []`.

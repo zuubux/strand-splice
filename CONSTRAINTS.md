@@ -82,6 +82,7 @@
 - `react` notifications must stay strictly declarative: the prompt forbids questions and invitations to reply.
 - Shipped splices: `react` and `dossier`; `_template` is the starter.
 - `dossier` is a zero-LLM lookup: it only calls `probe_matches()` and never `complete()`.
+- `dossier` filtering (`--min-score`, `--min-confidence`, `--archetype`) is client-side only: Strand's probe has no filter parameters, so with a filter active `dossier` fetches `limit=20` and slices to `--limit` afterwards (filtered-out hits within Strand's top 20 are lost; hits beyond it are never seen). Matches lacking the filtered field are dropped. Invalid filter values raise `invalid_argument`.
 - `ProbeMatch` graph fields (`summary`, `confidence`, 1-hop `edges`) are optional with defaults; their probe wire shape is assumed from Strand's schema and only covered by mocked-transport tests. Malformed edges are dropped, never raised.
 - Probe edges omit the matched entity: incoming edges carry only `source`, outgoing only `target`. `dossier` derives direction from which endpoint is present (and falls back to id/name matching); `ProbeEdge` itself stays a raw passthrough.
 - `react` quality depends on Strand's probe and memory injection; it sends no memory itself.

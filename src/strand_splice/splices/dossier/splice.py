@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import math
 
 from strand_splice.core.capture import CaptureError, add_input_arguments, capture
 from strand_splice.core.contract import BaseSplice, SpliceContext, SpliceResult
@@ -94,10 +95,38 @@ class Splice(BaseSplice):
             "--compact", action="store_true",
             help="One line per entity (no summary or relationships)",
         )
+        parser.add_argument(
+            "--min-score", type=float, default=None, metavar="FLOAT",
+            help="Keep only matches with a score >= FLOAT (finite, >= 0); matches without a score are dropped",
+        )
+        parser.add_argument(
+            "--min-confidence", type=float, default=None, metavar="FLOAT",
+            help="Keep only matches with a confidence >= FLOAT (0.0-1.0); matches without confidence are dropped",
+        )
+        parser.add_argument(
+            "--archetype", action="append", default=None, metavar="NAME",
+            help="Keep only matches of this archetype (case-insensitive; repeatable)",
+        )
 
     def run(self, args: argparse.Namespace, ctx: SpliceContext) -> SpliceResult:
         if not MIN_LIMIT <= args.limit <= MAX_LIMIT:
             raise CaptureError("limit must be between 1 and 20", code="invalid_argument")
+        min_score = getattr(args, "min_score", None)
+        min_confidence = getattr(args, "min_confidence", None)
+        if min_score is not None and (not math.isfinite(min_score) or min_score < 0):
+            raise CaptureError("min-score must be a finite number >= 0", code="invalid_argument")
+        if min_confidence is not None and (
+            not math.isfinite(min_confidence) or not 0.0 <= min_confidence <= 1.0
+        ):
+            raise CaptureError("min-confidence must be between 0.0 and 1.0", code="invalid_argument")
+        archetypes: list[str] = []
+        for raw in getattr(args, "archetype", None) or []:
+            value = str(raw).strip().casefold()
+            if not value:
+                raise CaptureError("archetype must not be blank", code="invalid_argument")
+            if value not in archetypes:
+                archetypes.append(value)
+        filtered = min_score is not None or min_confidence is not None or bool(archetypes)
         if not (args.text is not None or any(getattr(args, f, None) for f in _INPUT_FLAGS if f != "text")):
             args.primary = True  # default input: primary selection
         compact = bool(getattr(args, "compact", False))
@@ -107,7 +136,11 @@ class Splice(BaseSplice):
             return SpliceResult.persona(
                 text, title=TITLE, input_source=captured.source, snippet=captured.text,
                 intent="read", signal=bool(matches), matches=[m.to_dict() for m in matches],
-                extra={"limit": args.limit, "probed": probed, "compact": compact},
+                extra={
+                    "limit": args.limit, "probed": probed, "compact": compact,
+                    "min_score": min_score, "min_confidence": min_confidence,
+                    "archetypes": archetypes,
+                },
             )
 
         if ctx.dry_run:
@@ -116,7 +149,20 @@ class Splice(BaseSplice):
             )
 
         # Read-only and zero-LLM: only POST /v1/memory/probe; never complete().
-        matches = ctx.client.probe_matches(captured.text, limit=args.limit)
+        # With filters, over-fetch (MAX_LIMIT) so non-matching hits cannot crowd out valid ones.
+        matches = ctx.client.probe_matches(
+            captured.text, limit=MAX_LIMIT if filtered else args.limit
+        )
+        if filtered:
+            matches = [
+                m for m in matches
+                if (min_score is None or (m.score is not None and m.score >= min_score))
+                and (
+                    min_confidence is None
+                    or (m.confidence is not None and m.confidence >= min_confidence)
+                )
+                and (not archetypes or (m.archetype or "").strip().casefold() in archetypes)
+            ][: args.limit]
         if not matches:
             return result(NO_MATCHES, matches, True)
         if compact:

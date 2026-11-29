@@ -151,8 +151,12 @@ splice dossier --text "Keychron" --dry-run   # no Strand call
 ```
 
 Accepts the standard input flags plus `--limit N` (1-20, default 5; otherwise `error_code`
-`invalid_argument`) and `--compact`. `--json` carries the baseline Persona keys plus `limit`, `probed` and
-`compact`; summary, confidence and edges are always kept in `matches`, even with `--compact`.
+`invalid_argument`) and `--compact`. Client-side filters: `--min-score FLOAT` (finite, >= 0), `--min-confidence FLOAT`
+(finite, 0.0-1.0) and repeatable `--archetype NAME` (case-insensitive, trimmed, not blank); invalid values fail with
+`invalid_argument`. Matches lacking a score/confidence are dropped when the matching threshold is set. With any filter
+active, dossier probes with `limit=20`, filters, then slices to `--limit`, so a Persona can treat low-conviction hits as
+`signal: false`. `--json` carries the baseline Persona keys plus `limit`, `probed`, `compact`, `min_score`,
+`min_confidence` and `archetypes`; summary, confidence and edges are always kept in `matches`, even with `--compact`.
 See `src/strand_splice/splices/dossier/README.md`.
 
 ### Ephemeral distillation (`distill`) and `probe()`

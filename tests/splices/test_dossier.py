@@ -282,3 +282,101 @@ def test_wire_format_edges_omit_the_matched_entity(env, capsys):
         "  -> by_name: Delta",
     ]
     assert out["matches"][0]["edges"][0]["target"] is None
+
+
+FILTERABLE = [
+    {"id": 1, "name": "Alpha", "archetype": "System", "score": 0.9, "confidence": 0.8},
+    {"id": 2, "name": "Beta", "archetype": "person", "score": 0.5, "confidence": 0.9},
+    {"id": 3, "name": "Gamma", "archetype": " SYSTEM ", "score": 0.7, "confidence": 0.2},
+    {"id": 4, "name": "Delta", "archetype": "system", "score": None, "confidence": None},
+]
+
+
+def names(out):
+    return [m["name"] for m in out["matches"]]
+
+
+def test_min_score_filters_and_drops_missing(env, capsys):
+    env["matches"] = FILTERABLE
+    code, out = json_run(["dossier", "--text", "x", "--min-score", "0.7"], capsys)
+    assert code == 0
+    assert names(out) == ["Alpha", "Gamma"]
+    assert out["min_score"] == 0.7 and out["min_confidence"] is None and out["archetypes"] == []
+    assert out["matched_entities"] == 2 and out["signal"] is True
+
+
+def test_min_confidence_filters_and_drops_missing(env, capsys):
+    env["matches"] = FILTERABLE
+    code, out = json_run(["dossier", "--text", "x", "--min-confidence", "0.8"], capsys)
+    assert code == 0
+    assert names(out) == ["Alpha", "Beta"]
+    assert out["min_confidence"] == 0.8
+
+
+def test_archetype_repeatable_case_insensitive(env, capsys):
+    env["matches"] = FILTERABLE
+    code, out = json_run(
+        ["dossier", "--text", "x", "--archetype", " SYSTEM ", "--archetype", "Person"], capsys
+    )
+    assert code == 0
+    assert names(out) == ["Alpha", "Beta", "Gamma", "Delta"]
+    assert out["archetypes"] == ["system", "person"]
+    code, out = json_run(["dossier", "--text", "x", "--archetype", "person"], capsys)
+    assert names(out) == ["Beta"]
+
+
+def test_filters_combine(env, capsys):
+    env["matches"] = FILTERABLE
+    code, out = json_run(
+        ["dossier", "--text", "x", "--archetype", "system", "--min-score", "0.6",
+         "--min-confidence", "0.5"], capsys,
+    )
+    assert names(out) == ["Alpha"]
+
+
+def test_filters_fetch_20_then_slice_to_limit(env, capsys):
+    env["matches"] = [
+        {"id": i, "name": f"E{i}", "archetype": "system" if i % 2 else "person", "score": 0.9}
+        for i in range(20)
+    ]
+    code, out = json_run(["dossier", "--text", "x", "--archetype", "system", "--limit", "3"], capsys)
+    assert code == 0
+    assert env["probes"] == [{"query": "x", "limit": 20}]
+    assert names(out) == ["E1", "E3", "E5"]
+    assert out["limit"] == 3 and out["matched_entities"] == 3
+
+
+def test_no_filters_keeps_requested_limit(env, capsys):
+    code, out = json_run(["dossier", "--text", "x", "--limit", "4"], capsys)
+    assert env["probes"] == [{"query": "x", "limit": 4}]
+    assert out["min_score"] is None and out["min_confidence"] is None and out["archetypes"] == []
+
+
+def test_all_filtered_out(env, capsys):
+    env["matches"] = FILTERABLE
+    code, out = json_run(["dossier", "--text", "x", "--min-score", "5"], capsys)
+    assert code == 0
+    assert out["text"] == "No matching entities in memory."
+    assert out["signal"] is False and out["probed"] is True
+    assert out["matched_entities"] == 0 and out["matches"] == []
+
+
+@pytest.mark.parametrize("flags", [
+    ["--min-score=nan"], ["--min-score=inf"], ["--min-score=-0.1"],
+    ["--min-confidence=nan"], ["--min-confidence=inf"], ["--min-confidence=-0.1"],
+    ["--min-confidence=1.1"], ["--archetype", "  "], ["--archetype", ""],
+    ["--archetype", "system", "--archetype", " "],
+])
+def test_invalid_filter_arguments(env, capsys, flags):
+    code, out = json_run(["dossier", "--text", "x", *flags], capsys)
+    assert code == 1
+    assert out["ok"] is False and out["error_code"] == "invalid_argument"
+    assert env["paths"] == []
+
+
+def test_dry_run_reports_filters(env, capsys):
+    code, out = json_run(
+        ["--dry-run", "dossier", "--text", "x", "--min-score", "0.5", "--archetype", "A"], capsys
+    )
+    assert code == 0 and env["paths"] == []
+    assert out["min_score"] == 0.5 and out["archetypes"] == ["a"] and out["probed"] is False
