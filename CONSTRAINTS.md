@@ -46,7 +46,8 @@
 - Raise `CaptureError` / `StrandError` subclasses for expected failures; they carry a stable `code` emitted as `error_code` in `--json`.
 - Declare `intent` (`"read"` default, `"write"` for explicit memory writers) and build results with `SpliceResult.persona(...)` so the baseline `data` keys are always present.
 - Treat captured text as untrusted: wrap it in delimiters such as `<untrusted_capture>` before sending it to `complete()`.
-- Use `ctx.client.probe_matches()` rather than parsing raw probe dicts.
+- Use `ctx.client.probe_matches()` rather than parsing raw probe dicts; use `ctx.client.list_entities()` / `graph_stats()` rather than raw entity/stats dicts.
+- Splices that enumerate memory instead of reading input (`browse`) pass `input_source="none"` to `SpliceResult.persona()` and do not call `capture()`.
 - Write splices (`intent = "write"`, `distill=True`) must never trigger implicitly on background/selection events and must include `"distilled": True` (or `False` on `--dry-run`) in `SpliceResult.data` (pass it via `SpliceResult.persona(..., extra={"distilled": ...})`).
 - Doc-sync rule: any change to core contracts, CLI flags, or splices must update `README.md`, `ARCHITECTURE.md`, `CONSTRAINTS.md`, and the relevant splice `README.md` in the same pass.
 
@@ -80,7 +81,9 @@
 - A `text/uri-list` offer (no text or `image/*` type) whose first non-comment `file://` URI is an existing local image file (`.png`, `.jpg`, `.jpeg`, `.webp`, `.bmp`, `.tif`, `.tiff`) follows the same OCR policy via `tesseract <resolved absolute path> stdout quiet` (`timeout=10`, max 20 MiB, regular files only); only local `file://` paths are read (no remote URLs), using stdlib `urllib.parse`/`pathlib` only. Non-image or missing files fall through to the normal text read.
 - `--selection-or-clipboard` falls back to the clipboard only when the primary selection is empty/unavailable, not on an image error.
 - `react` notifications must stay strictly declarative: the prompt forbids questions and invitations to reply.
-- Shipped splices: `react` and `dossier`; `_template` is the starter.
+- Shipped splices: `react`, `dossier` and `browse`; `_template` is the starter.
+- `browse` is a zero-LLM, read-only enumeration: it only calls `list_entities()` / `graph_stats()` (`GET /v1/memory/entities`, `GET /v1/memory/stats`), never `complete()`, never sends `X-Strand-Allow-Private`, and is never `quiet`. Filtering, sorting and pagination are done by Strand via query parameters (client-side only validation). Invalid arguments raise `invalid_argument`.
+- The `/v1/memory/entities` and `/v1/memory/stats` wire shapes follow Strand's schema but are only covered by mocked-transport tests; malformed payloads are normalised (empty page / zeros), never raised, unless the body is not a JSON object (`strand_upstream`).
 - `dossier` is a zero-LLM lookup: it only calls `probe_matches()` and never `complete()`.
 - `dossier` filtering (`--min-score`, `--min-confidence`, `--archetype`) is client-side only: Strand's probe has no filter parameters, so with a filter active `dossier` fetches `limit=20` and slices to `--limit` afterwards (filtered-out hits within Strand's top 20 are lost; hits beyond it are never seen). Matches lacking the filtered field are dropped. Invalid filter values raise `invalid_argument`.
 - `ProbeMatch` graph fields (`summary`, `confidence`, 1-hop `edges`) are optional with defaults; their probe wire shape is assumed from Strand's schema and only covered by mocked-transport tests. Malformed edges are dropped, never raised.

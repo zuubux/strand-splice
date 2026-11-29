@@ -13,6 +13,7 @@ src/strand_splice/
     _template/        copy-paste starter (never loaded)
     react/            splice.py (run + quiet gate), prompt.py (prompt, NO_SIGNAL)
     dossier/          splice.py (zero-LLM probe lookup, `--limit`)
+    browse/           splice.py (zero-LLM entity enumeration / `--stats`, no input capture)
 tests/                offline pytest suite (tests/splices/ per-splice)
 ```
 
@@ -54,6 +55,13 @@ tests/                offline pytest suite (tests/splices/ per-splice)
   exchange into `memory.db`), `True` sends `true`, `None` (default) omits the
   header so Strand applies its own default.
 - `probe_matches(query, *, limit=5)` wraps `probe()` and returns `list[ProbeMatch]` (frozen dataclass `id`, `name`, `archetype`, `score` plus defaulted `summary`, `confidence`, `edges: tuple[ProbeEdge, ...]`, with `.to_dict()`; `ProbeEdge` = `relation`, `source`, `target`, `weight`, `confidence`); non-list `matches` give `[]`, non-object items are dropped, wrongly typed fields become `None`/`""`/`()`. Edges that are not objects or have neither `source` nor `target` are dropped; bools, NaN/inf and non-numbers for `weight`/`confidence`/`score` become `None`; a blank summary becomes `None`. Both `react` and `dossier` emit these in `--json` `matches`.
+- `list_entities(*, archetype=None, min_confidence=None, limit=20, offset=0, sort="updated")` -> `GET /v1/memory/entities`
+  (query params; `archetype`/`min_confidence` only when set) and `graph_stats()` -> `GET /v1/memory/stats`. Same transport, headers
+  (optional Bearer; never `X-Strand-Allow-Private`) and error mapping as `probe()`; a non-JSON or non-object body is `StrandUpstreamError`.
+  `list_entities` returns a frozen `EntityListing(entities: tuple[EntityRow, ...], count, total)`; `EntityRow` = `id`, `name`, `archetype`,
+  `summary`, `confidence`, `origin`, `updated_at`, `edge_count` (`.to_dict()`). A non-list `entities` gives an empty page, non-object rows are
+  dropped, wrongly typed fields become `None`/`""`/`0`, and a missing/invalid `count` falls back to the rows kept and `total` to `count`.
+  `graph_stats` returns `GraphStats(entities, edges, episodes, by_archetype)`; invalid numbers become `0` and malformed `by_archetype` entries are dropped.
 - Error classes, each with a stable `code` (surfaced as `error_code` in `--json`): `StrandUnreachableError` (`strand_unreachable`; connect/timeout), `StrandUpstreamError` (`strand_upstream`; 5xx or malformed body), `StrandRequestError` (`strand_request`; 4xx, e.g. auth), base `StrandError` (`strand_error`). `CaptureError.code` defaults to `capture_error`; also `empty_input`, `image_no_ocr`, `image_too_large`, `capture_failed`.
 - `Config.api_key` (and the raw `splice` dict) are `repr=False`, so tokens never appear in `repr()`/tracebacks.
 - A `transport=` parameter allows injecting `httpx.MockTransport` in tests.
@@ -152,6 +160,18 @@ plus `extra` `limit`, `probed`, `compact`, `min_score`, `min_confidence` and `ar
 `signal=False`, `matches=[]`. The result is not `quiet` (explicit on-demand lookup). Only core
 modules are used; no direct `httpx`/`subprocess`.
 
+#### The browse splice
+
+`intent = "read"`, zero LLM, never `quiet`. Unlike `react`/`dossier` it captures nothing (no input flags; `input_source="none"`).
+Flow: validate (`--archetype` not blank, `--min-confidence` finite 0..1, `--limit` 1-100, `--offset` >= 0; else
+`CaptureError(code="invalid_argument")`; `--sort` is an argparse choice of `updated|confidence|name`) ->
+`ctx.client.list_entities(...)`, or `ctx.client.graph_stats()` with `--stats`. `complete()` is never called and nothing is written.
+`text` is one `Name [archetype] (conf C, N edges) — summary` line per entity (+ `Showing A-B of TOTAL` when more remain), `No entities in memory.`,
+or with `--stats` `Entities: E, edges: D, episodes: P` plus `By archetype: ...`. `data` comes from `SpliceResult.persona()`
+(`signal=bool(entities)`, or `stats.entities > 0` with `--stats`; `matches` are the entity dicts; `snippet` is the filter summary or `""`) with
+`extra` `total`, `limit`, `offset`, `sort`, `archetype` (normalised lowercase), `min_confidence`, `stats_mode`, `stats`. `--dry-run` makes no request:
+`[dry-run] would list entities (...)` / `[dry-run] would fetch graph stats`, `signal=false`, `matches=[]`. Only core modules are used.
+
 ## Black-box boundary
 
 strand-splice never reads Strand's config (`~/.config/strand/config.json`) or
@@ -159,7 +179,7 @@ opens its database; the only interface is the HTTP API over the UDS (or TCP).
 
 ## Assumptions
 
-- Strand exposes `GET /health`, `POST /v1/memory/probe` (JSON object with an
+- Strand exposes `GET /health`, `GET /v1/memory/entities` (`entities`, `count`, `total`), `GET /v1/memory/stats` (`entities`, `edges`, `episodes`, `by_archetype`), `POST /v1/memory/probe` (JSON object with an
   `matches` list and `count`) and an OpenAI-compatible chat completions
   response (`choices[0].message.content`). The tests use mocked transports.
 - Strand's `X-Strand-Distill` header is a documented Strand feature; the splice

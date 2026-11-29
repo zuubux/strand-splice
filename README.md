@@ -8,7 +8,7 @@ Wayland selection or clipboard), asks Strand for a completion, and delivers the
 result as a desktop notification or on stdout.
 
 Shipped splices: **`react`** (cross-reference highlighted text against Strand's
-memory) and **`dossier`** (zero-LLM lookup of matching entities in memory). `_template` is a copy-paste starter for new ones.
+memory) and **`dossier`** (zero-LLM lookup of matching entities in memory) and **`browse`** (zero-LLM enumeration of memory entities and graph stats). `_template` is a copy-paste starter for new ones.
 
 ## Install
 
@@ -159,6 +159,29 @@ active, dossier probes with `limit=20`, filters, then slices to `--limit`, so a 
 `min_confidence` and `archetypes`; summary, confidence and edges are always kept in `matches`, even with `--compact`.
 See `src/strand_splice/splices/dossier/README.md`.
 
+### `browse`
+
+Enumerates Strand's memory graph directly: no input capture (no clipboard/selection/text flags), no LLM, nothing written to
+memory. It only calls `GET /v1/memory/entities` (via `list_entities()`) or, with `--stats`, `GET /v1/memory/stats` (via
+`graph_stats()`). `intent` is `"read"`; the result is never `quiet`. `text` is one line per entity,
+`Name [archetype] (conf 0.60, 2 edges) — summary` (absent parts omitted), a `Showing A-B of TOTAL` footer when more rows exist,
+or `No entities in memory.`
+
+```sh
+splice browse                                  # 20 most recently updated entities
+splice browse --archetype person --sort name --limit 50 --offset 50
+splice browse --min-confidence 0.7 --sort confidence
+splice browse --stats                          # totals + archetype counts
+splice --json browse --dry-run                 # no Strand call
+```
+
+Options: `--archetype NAME` (trimmed, case-insensitive; blank rejected), `--min-confidence FLOAT` (finite, 0.0-1.0), `--limit N`
+(1-100, default 20), `--offset N` (>= 0, default 0), `--sort {updated,confidence,name}` (default `updated`) and `--stats`.
+Invalid values fail with `error_code` `invalid_argument`. `--json` carries the baseline Persona keys (`input_source` is `"none"`; `snippet` is
+the active filter summary or `""`; `matches` are `{"id", "name", "archetype", "summary", "confidence", "origin", "updated_at", "edge_count"}`)
+plus `total`, `limit`, `offset`, `sort`, `archetype`, `min_confidence`, `stats_mode` and `stats`
+(`{"entities", "edges", "episodes", "by_archetype"}` with `--stats`, else `null`). See `src/strand_splice/splices/browse/README.md`.
+
 ### Ephemeral distillation (`distill`) and `probe()`
 
 `StrandClient.complete(..., distill=...)` maps to Strand's `X-Strand-Distill`
@@ -171,6 +194,10 @@ header: `False` -> `false` (ephemeral, nothing distilled into `memory.db`),
 `StrandClient.probe_matches(query, *, limit=5)` wraps it and returns `list[ProbeMatch]` (frozen dataclass:
 `id`, `name`, `archetype`, `score` plus optional `summary`, `confidence` and 1-hop `edges` as `ProbeEdge`
 (`relation`, `source`, `target`, `weight`, `confidence`); `.to_dict()`), dropping malformed matches and edges in one place.
+`StrandClient.list_entities(*, archetype=None, min_confidence=None, limit=20, offset=0, sort="updated")` calls
+`GET /v1/memory/entities` and returns an `EntityListing` (`entities: tuple[EntityRow, ...]`, `count`, `total`; `.to_dict()`).
+`StrandClient.graph_stats()` calls `GET /v1/memory/stats` and returns `GraphStats` (`entities`, `edges`, `episodes`, `by_archetype`).
+Both are read-only and tolerant of malformed payloads.
 `Config.api_key` is excluded from `repr()` so the bearer token never leaks into tracebacks.
 
 ## Writing a splice

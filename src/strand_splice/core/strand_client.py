@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Sequence
 
 import httpx
@@ -130,6 +130,98 @@ def _parse_match(item: Any) -> ProbeMatch | None:
         summary=summary.strip() if isinstance(summary, str) and summary.strip() else None,
         confidence=_number(item.get("confidence")),
         edges=edges,
+    )
+
+
+def _text(value: Any) -> str | None:
+    """A non-blank string (stripped); anything else gives None."""
+    return value.strip() if isinstance(value, str) and value.strip() else None
+
+
+def _count(value: Any) -> int | None:
+    """A non-negative integer count; bools, negatives and non-integers give None."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value if value >= 0 else None
+    if isinstance(value, float) and value == value and value not in (float("inf"), float("-inf")):
+        return int(value) if value >= 0 and value == int(value) else None
+    return None
+
+
+@dataclass(frozen=True)
+class EntityRow:
+    """One normalised entity from `GET /v1/memory/entities`."""
+
+    id: int | str | None
+    name: str
+    archetype: str | None = None
+    summary: str | None = None
+    confidence: float | None = None
+    origin: str | None = None
+    updated_at: str | None = None
+    edge_count: int = 0
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "id": self.id, "name": self.name, "archetype": self.archetype,
+            "summary": self.summary, "confidence": self.confidence, "origin": self.origin,
+            "updated_at": self.updated_at, "edge_count": self.edge_count,
+        }
+
+
+@dataclass(frozen=True)
+class EntityListing:
+    """A normalised page of entities: `entities`, `count` (rows returned), `total` (all matching)."""
+
+    entities: tuple[EntityRow, ...] = ()
+    count: int = 0
+    total: int = 0
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "entities": [e.to_dict() for e in self.entities],
+            "count": self.count, "total": self.total,
+        }
+
+
+@dataclass(frozen=True)
+class GraphStats:
+    """Normalised `GET /v1/memory/stats` totals."""
+
+    entities: int = 0
+    edges: int = 0
+    episodes: int = 0
+    by_archetype: dict[str, int] = field(default_factory=dict)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "entities": self.entities, "edges": self.edges, "episodes": self.episodes,
+            "by_archetype": dict(self.by_archetype),
+        }
+
+
+def _parse_entity(item: Any) -> EntityRow | None:
+    """Normalise one raw entity; None if it is not an object."""
+    if not isinstance(item, dict):
+        return None
+    ident = item.get("id")
+    if isinstance(ident, bool) or not isinstance(ident, (int, str)):
+        ident = None
+    name = item.get("name")
+    edge_count = _count(item.get("edge_count"))
+    updated = item.get("updated_at")
+    if isinstance(updated, (int, float)) and not isinstance(updated, bool):
+        updated = str(updated)
+    return EntityRow(
+        id=ident,
+        name=name if isinstance(name, str) else "",
+        archetype=_text(item.get("archetype")),
+        summary=_text(item.get("summary")),
+        confidence=_number(item.get("confidence")),
+        origin=_text(item.get("origin")),
+        updated_at=_text(updated),
+        edge_count=edge_count if edge_count is not None else 0,
     )
 
 
@@ -264,3 +356,62 @@ class StrandClient:
         if not isinstance(raw, list):
             return []
         return [m for m in map(_parse_match, raw) if m is not None]
+
+    def _get_object(self, path: str, label: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
+        """GET `path` and return the decoded JSON object. Never sends `X-Strand-Allow-Private`."""
+        resp = self._request("GET", path, params=params, headers=self._headers())
+        self._raise_for_status(resp)
+        try:
+            data = resp.json()
+        except ValueError as exc:
+            raise StrandUpstreamError(f"Malformed {label} response from Strand") from exc
+        if not isinstance(data, dict):
+            raise StrandUpstreamError(f"Malformed {label} response from Strand")
+        return data
+
+    def list_entities(
+        self,
+        *,
+        archetype: str | None = None,
+        min_confidence: float | None = None,
+        limit: int = 20,
+        offset: int = 0,
+        sort: str = "updated",
+    ) -> EntityListing:
+        """GET /v1/memory/entities: read-only enumeration, no LLM call.
+
+        A missing/non-list `entities` yields an empty page; non-object rows are dropped;
+        a missing/invalid `count` falls back to the rows kept and `total` to `count`."""
+        params: dict[str, Any] = {"limit": limit, "offset": offset, "sort": sort}
+        if archetype is not None:
+            params["archetype"] = archetype
+        if min_confidence is not None:
+            params["min_confidence"] = min_confidence
+        data = self._get_object("/v1/memory/entities", "entities", params)
+        raw = data.get("entities")
+        rows = tuple(
+            e for e in map(_parse_entity, raw if isinstance(raw, list) else []) if e is not None
+        )
+        count = _count(data.get("count"))
+        count = len(rows) if count is None else count
+        total = _count(data.get("total"))
+        total = max(count, len(rows)) if total is None else total
+        return EntityListing(entities=rows, count=count, total=total)
+
+    def graph_stats(self) -> GraphStats:
+        """GET /v1/memory/stats: graph totals. Missing/invalid numbers become 0; malformed
+        `by_archetype` entries are dropped."""
+        data = self._get_object("/v1/memory/stats", "stats")
+        raw = data.get("by_archetype")
+        by_archetype: dict[str, int] = {}
+        if isinstance(raw, dict):
+            for key, value in raw.items():
+                n = _count(value)
+                if isinstance(key, str) and key.strip() and n is not None:
+                    by_archetype[key.strip()] = n
+        return GraphStats(
+            entities=_count(data.get("entities")) or 0,
+            edges=_count(data.get("edges")) or 0,
+            episodes=_count(data.get("episodes")) or 0,
+            by_archetype=by_archetype,
+        )
