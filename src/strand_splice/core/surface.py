@@ -9,7 +9,6 @@ import subprocess
 import sys
 from typing import Mapping
 
-from .config import DEFAULT_NOTIFY_REPLACE_ID
 from .contract import SpliceResult
 
 APP_NAME = "Strand Splice"
@@ -32,13 +31,18 @@ def notify_available(env: Mapping[str, str] | None = None) -> bool:
     return bool(env.get("WAYLAND_DISPLAY") or env.get("DISPLAY") or env.get("DBUS_SESSION_BUS_ADDRESS"))
 
 
-def build_notify_command(result: SpliceResult, replace_id: int = DEFAULT_NOTIFY_REPLACE_ID) -> list[str]:
-    """The notify-send argv (Plasma-friendly: named app, replaceable, timed)."""
+def build_notify_command(result: SpliceResult, replace_id: int | None = None) -> list[str]:
+    """The notify-send argv (Plasma-friendly: named app, transient, timed).
+
+    `--replace-id` is only added when `replace_id` is explicitly set; KDE Plasma
+    can drop toasts that reuse a replace id."""
     timeout = DEFAULT_TIMEOUT_MS if result.timeout_ms is None else result.timeout_ms
     cmd = ["notify-send", f"--app-name={APP_NAME}"]
     if result.transient:
         cmd.append("--transient")
-    cmd += [f"--replace-id={replace_id}", "-t", str(timeout)]
+    if replace_id is not None:
+        cmd.append(f"--replace-id={replace_id}")
+    cmd += ["-t", str(timeout)]
     if result.urgency in URGENCIES:
         cmd += ["-u", result.urgency]
     if result.icon:
@@ -47,7 +51,7 @@ def build_notify_command(result: SpliceResult, replace_id: int = DEFAULT_NOTIFY_
     return cmd
 
 
-def to_notify(result: SpliceResult, replace_id: int = DEFAULT_NOTIFY_REPLACE_ID) -> bool:
+def to_notify(result: SpliceResult, replace_id: int | None = None) -> bool:
     """Send a notification. Returns False (nothing shown) if it was not possible,
     including when notify-send exits non-zero (e.g. it rejects a flag)."""
     if not notify_available():
@@ -77,7 +81,7 @@ def emit(
     result: SpliceResult,
     surface: str = "auto",
     as_json: bool = False,
-    replace_id: int = DEFAULT_NOTIFY_REPLACE_ID,
+    replace_id: int | None = None,
 ) -> str:
     """Deliver a result. Returns the surface actually used ('notify' or 'stdout')."""
     if as_json or surface == "stdout":

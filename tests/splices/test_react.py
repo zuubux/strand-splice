@@ -223,14 +223,14 @@ def test_no_model_omits_model_field(env, monkeypatch):
     assert "model" not in env["requests"][0]
 
 
-def test_no_signal_toast_flag_emits_low_urgency_toast(env, capsys):
+def test_no_signal_toast_flag_emits_normal_urgency_toast(env, capsys):
     env["matches"] = []
     assert run(["--surface", "notify", "react", "--selection", "--no-signal-toast"]) == 0
     notes = notifications(env)
     assert len(notes) == 1
     cmd = notes[0]
     assert cmd[-1] == "No connection in memory"
-    assert cmd[cmd.index("-u") + 1] == "low"
+    assert cmd[cmd.index("-u") + 1] == "normal"
     assert cmd[cmd.index("-t") + 1] == "1200" and "--transient" in cmd
     assert completions(env) == [] and capsys.readouterr().out == ""
 

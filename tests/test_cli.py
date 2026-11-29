@@ -204,6 +204,7 @@ def test_error_toast_on_notify_surface(monkeypatch, capsys):
     cmd = calls[0]
     assert "Strand Splice: error" in cmd and "critical" in cmd
     assert cmd[cmd.index("-t") + 1] == "5000" and "--transient" in cmd
+    assert not any(a.startswith("--replace-id") for a in cmd)
     assert cmd[-1].startswith("Strand error: daemon down")
 
 

@@ -73,7 +73,7 @@ def test_notify_command(monkeypatch):
     monkeypatch.setattr(surface.subprocess, "run", run)
     assert surface.emit(SpliceResult(text="body", title="T"), "notify") == "notify"
     assert calls[0] == [
-        "notify-send", "--app-name=Strand Splice", "--transient", "--replace-id=73819",
+        "notify-send", "--app-name=Strand Splice", "--transient",
         "-t", "12000", "-i", "strand", "T", "body",
     ]
 

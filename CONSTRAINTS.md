@@ -58,11 +58,11 @@
 
 ## Notifications
 
-- `notify-send` is called with `--app-name`, optional `--transient`, `--replace-id` (default
-  73819, `notify_replace_id`), `-t` (default 12000 ms), and optional `-u`/`-i`. Any failure
+- `notify-send` is called with `--app-name`, optional `--transient`, `--replace-id` (only when
+  `notify_replace_id` is explicitly set; omitted by default for KDE Plasma), `-t` (default 12000 ms), and optional `-u`/`-i`. Any failure
   falls back to stdout.
 - Errors on a `notify` surface (without `--json`) also raise a critical 5 s toast.
-- Silent-by-default stays: the `react` no-signal toast is opt-in (`--no-signal-toast`).
+- Silent-by-default stays: the `react` no-signal toast is opt-in (`--no-signal-toast`), and uses `urgency="normal"` (never `low`, which Plasma filters).
 
 ## Known limitations
 

@@ -16,7 +16,6 @@ from typing import Any, Mapping
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8088
 DEFAULT_MAX_INPUT_CHARS = 4000
-DEFAULT_NOTIFY_REPLACE_ID = 73819
 
 
 def _home() -> Path:
@@ -43,7 +42,7 @@ class Config:
     model: str | None = None
     timeout: float = 120.0
     max_input_chars: int = DEFAULT_MAX_INPUT_CHARS
-    notify_replace_id: int = DEFAULT_NOTIFY_REPLACE_ID
+    notify_replace_id: int | None = None
     splice: dict[str, Any] = field(default_factory=dict)
 
 
@@ -100,6 +99,13 @@ def _pos_int(cfg: Mapping[str, Any], name: str, default: int) -> int:
     return value
 
 
+def _opt_pos_int(cfg: Mapping[str, Any], name: str) -> int | None:
+    value = cfg.get(name)
+    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+        return None
+    return value
+
+
 def load_config(env: Mapping[str, str] | None = None) -> Config:
     env = os.environ if env is None else env
     splice_cfg = _load_json(splice_config_path())
@@ -113,6 +119,6 @@ def load_config(env: Mapping[str, str] | None = None) -> Config:
         model=resolve_model(env, splice_cfg),
         timeout=float(timeout),
         max_input_chars=_pos_int(splice_cfg, "max_input_chars", DEFAULT_MAX_INPUT_CHARS),
-        notify_replace_id=_pos_int(splice_cfg, "notify_replace_id", DEFAULT_NOTIFY_REPLACE_ID),
+        notify_replace_id=_opt_pos_int(splice_cfg, "notify_replace_id"),
         splice=splice_cfg,
     )

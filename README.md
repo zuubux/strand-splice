@@ -55,7 +55,7 @@ Exit codes: `0` success, `1` input or Strand error (message on stderr), `2` usag
 | `STRAND_API_KEY`, else `api_key` in `~/.config/strand-splice/config.json` | Optional bearer token (usually unnecessary over the UDS, which relies on POSIX 0600 permissions) |
 | `--model NAME` | Default model for one run (highest priority) |
 | `STRAND_SPLICE_MODEL` | Default model (overridden only by `--model`) |
-| `~/.config/strand-splice/config.json` | Splice's own settings (`model`, `api_key`, `timeout` seconds, `max_input_chars` (default 4000), `notify_replace_id` (default 73819), plus per-splice keys such as `"react": {"no_signal_toast": true}`) |
+| `~/.config/strand-splice/config.json` | Splice's own settings (`model`, `api_key`, `timeout` seconds, `max_input_chars` (default 4000), `notify_replace_id` (optional, default unset), plus per-splice keys such as `"react": {"no_signal_toast": true}`) |
 
 Model precedence: `--model` > `STRAND_SPLICE_MODEL` > `model` in the splice
 config > none. `"model"` is only included in `/v1/chat/completions` requests when
@@ -64,9 +64,9 @@ its configured `model_default`. strand-splice never reads `~/.config/strand/`.
 
 ## Notifications (KDE Plasma)
 
-The `notify` surface runs `notify-send --app-name="Strand Splice" [--transient] --replace-id=<id> -t <ms> [-u <urgency>] [-i <icon>]`.
-Defaults: transient, replace id `73819` (`notify_replace_id` in the config) so new toasts replace
-the previous one, 12000 ms timeout, icon `strand`. A splice tunes these through the
+The `notify` surface runs `notify-send --app-name="Strand Splice" [--transient] [--replace-id=<id>] -t <ms> [-u <urgency>] [-i <icon>]`.
+Defaults: transient, no replace id (KDE Plasma can drop toasts that reuse one; set `notify_replace_id` in the
+config to opt in so new toasts replace the previous one), 12000 ms timeout, icon `strand`. A splice tunes these through the
 `SpliceResult` fields `timeout_ms`, `transient`, `urgency` (`low`/`normal`/`critical`) and `icon`.
 If `notify-send` is missing or fails (e.g. rejects a flag), output falls back to stdout.
 
@@ -98,7 +98,7 @@ surface resolves to a notification). `--no-probe` bypasses the pre-flight probe.
 result, including `[NO_SIGNAL]`.
 
 `--no-signal-toast` (or `"react": {"no_signal_toast": true}` in the config) shows a
-brief (1.2 s) transient low-urgency "No connection in memory" toast on the notify
+brief (1.2 s) transient normal-urgency "No connection in memory" toast on the notify
 surface when nothing connects, so you know the hotkey fired. Default: silent.
 
 Captured input is normalised (trailing whitespace stripped, blank-line runs

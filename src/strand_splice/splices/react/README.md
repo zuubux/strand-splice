@@ -31,7 +31,7 @@ splice --json react --selection
   printed (`text: "[NO_SIGNAL]"`, `signal: false`).
 - **No-signal toast (opt-in):** `--no-signal-toast` or `"react": {"no_signal_toast": true}` in
   `~/.config/strand-splice/config.json`. On a notify surface, `[NO_SIGNAL]` then shows a brief
-  transient low-urgency toast ("No connection in memory", 1200 ms) confirming the hotkey fired.
+  transient normal-urgency toast (low urgency is silently filtered by KDE Plasma) ("No connection in memory", 1200 ms) confirming the hotkey fired.
   Default remains silent.
 - **Input guardrail:** the snippet is whitespace-normalised and clamped to `max_input_chars`
   (default 4000).

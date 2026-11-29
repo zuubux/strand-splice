@@ -291,7 +291,7 @@ def test_notify_defaults_flags(monkeypatch):
     assert surface.emit(SpliceResult(text="b", title="T"), "notify") == "notify"
     cmd = calls[0]
     assert "--app-name=Strand Splice" in cmd and "--transient" in cmd
-    assert "--replace-id=73819" in cmd
+    assert not any(a.startswith("--replace-id") for a in cmd)
     assert cmd[cmd.index("-t") + 1] == "12000"
     assert cmd[cmd.index("-i") + 1] == "strand"
     assert "-u" not in cmd
@@ -338,7 +338,7 @@ def test_capture_default_max_chars():
 
 def test_config_max_input_chars_and_replace_id(fake_home):
     assert cfgmod.load_config({}).max_input_chars == 4000
-    assert cfgmod.load_config({}).notify_replace_id == 73819
+    assert cfgmod.load_config({}).notify_replace_id is None
     _write(fake_home / ".config" / "strand-splice" / "config.json",
            {"max_input_chars": 100, "notify_replace_id": 7})
     c = cfgmod.load_config({})
@@ -346,4 +346,4 @@ def test_config_max_input_chars_and_replace_id(fake_home):
     _write(fake_home / ".config" / "strand-splice" / "config.json",
            {"max_input_chars": "big", "notify_replace_id": -1})
     c = cfgmod.load_config({})
-    assert c.max_input_chars == 4000 and c.notify_replace_id == 73819
+    assert c.max_input_chars == 4000 and c.notify_replace_id is None

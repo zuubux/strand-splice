@@ -60,7 +60,7 @@ tests/                offline pytest suite (tests/splices/ per-splice)
 
 `auto` uses stdout on a TTY; otherwise `notify-send` via `surface.build_notify_command`:
 `--app-name="Strand Splice"`, `--transient` (when `SpliceResult.transient`),
-`--replace-id=<notify_replace_id>` (default 73819), `-t <timeout_ms>` (default 12000),
+`--replace-id=<notify_replace_id>` (only when explicitly configured; omitted by default so KDE Plasma delivers every toast), `-t <timeout_ms>` (default 12000),
 `-u <urgency>` and `-i <icon>` (default `strand`) when set.
 Notify requires the binary plus a display/DBus environment variable; any failure
 falls back to stdout. `--json` always goes to stdout. A non-zero `notify-send` exit (e.g. a rejected flag) also falls back to stdout.
@@ -95,7 +95,7 @@ is normalised to `[NO_SIGNAL]`, `data["signal"]=False`, and `quiet=True` when
 `--quiet-if-irrelevant` is on (default: on when `resolve_surface` is `notify`).
 With `--no-signal-toast` (or `react.no_signal_toast` in the config) on a notify surface,
 the quiet result is replaced by a brief "No connection in memory" toast
-(`quiet=False`, `transient=True`, `urgency="low"`, `timeout_ms=1200`); default stays silent.
+(`quiet=False`, `transient=True`, `urgency="normal"`, `timeout_ms=1200`; low urgency is filtered by Plasma); default stays silent.
 Only core modules are used; no direct `httpx`/`subprocess`.
 
 ## Black-box boundary

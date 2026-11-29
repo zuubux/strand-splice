@@ -35,7 +35,7 @@ class Splice(BaseSplice):
         parser.add_argument(
             "--no-signal-toast", dest="no_signal_toast",
             action="store_true", default=None,
-            help=f"On a notification surface, show a brief low-urgency toast instead of staying "
+            help=f"On a notification surface, show a brief normal-urgency toast instead of staying "
                  f"silent on {NO_SIGNAL} (config: react.no_signal_toast; default: off)",
         )
         parser.add_argument(
@@ -71,7 +71,7 @@ class Splice(BaseSplice):
             if quiet and toast:
                 return SpliceResult(
                     text=TOAST_TEXT, title=TITLE, data=extra, quiet=False,
-                    transient=True, urgency="low", timeout_ms=1200,
+                    transient=True, urgency="normal", timeout_ms=1200,
                 )
             return SpliceResult(text=NO_SIGNAL, title=TITLE, data=extra, quiet=quiet)
 
