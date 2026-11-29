@@ -28,7 +28,7 @@ clipboards/selections (used only when `shutil.which("tesseract")` finds it; pass
 Without `tesseract` (or if OCR yields no text) an image clipboard still fails with
 "Clipboard contains an image, not text". File-manager/Spectacle-style copies that offer only
 `text/uri-list` pointing at a local image file (`.png`, `.jpg`, `.jpeg`, `.webp`, `.bmp`, `.tif`, `.tiff`)
-are OCRed the same way (`tesseract <file> stdout quiet`). No Python dependencies are added.
+are OCRed the same way (`tesseract <resolved-absolute-path> stdout quiet`). Images (raw clipboard payloads and uri-list files) are capped at 20 MiB (`MAX_IMAGE_BYTES`) and files must be regular files. When several `image/*` types are offered the choice is deterministic: png, jpeg, webp, tiff, bmp, then any other. No Python dependencies are added.
 
 ## Usage
 
@@ -46,7 +46,7 @@ Global flags may be placed before **or** after the splice name, e.g.
 | Flag | Meaning |
 |------|---------|
 | `--surface` | `auto` (default): stdout on a TTY, otherwise notification with stdout fallback. `notify`: notification, falling back to stdout if unavailable. `stdout`: always print. |
-| `--json` | Print `{"ok", "title", "text", ...}` as JSON on stdout (implies stdout). |
+| `--json` | Print `{"ok", "title", "text", ...}` as JSON on stdout (implies stdout). On `CaptureError`/`StrandError` it prints `{"ok": false, "title", "text", "error_code"}`; codes: `empty_input`, `image_no_ocr`, `image_too_large`, `capture_failed`, `capture_error`, `strand_unreachable`, `strand_upstream`, `strand_request`, `strand_error`. |
 | `--dry-run` | Passed to splices via the context: do not call Strand. |
 | `--model` | Model for this run; overrides any Splice-configured model. If no model is set anywhere, `"model"` is omitted and Strand uses its own `model_default`. |
 
@@ -109,8 +109,10 @@ an image, `tesseract stdin stdout quiet` OCRs it (10 s timeout); the result has
 `input_source: "image-ocr"` and, unless `--context` is given, the context
 "OCR text captured from a desktop screenshot".
 
-`--json` output carries Persona-ready data: `input_source`, `context`, `matched_entities`,
-`matches` (`[{"id", "name", "archetype", "score"}]`), `signal`, `probed`, `snippet`.
+`--json` output carries Persona-ready data: the baseline `intent` (`"read"`), `input_source`, `signal`,
+`matched_entities`, `matches` (`[{"id", "name", "archetype", "score"}]`), `snippet`, plus `context` and `probed`.
+Captured text is sent to the model wrapped in `<untrusted_capture>...</untrusted_capture>` so clipboard/OCR
+content is treated as data, not instructions.
 
 `--quiet-if-irrelevant` / `--no-quiet-if-irrelevant` (default: on when the
 surface resolves to a notification). `--no-probe` bypasses the pre-flight probe.
@@ -140,6 +142,9 @@ header: `False` -> `false` (ephemeral, nothing distilled into `memory.db`),
 
 `StrandClient.probe(query, *, limit=5)` calls `POST /v1/memory/probe` with
 `{"query", "limit"}` and returns the decoded JSON dict (e.g. `{"matches": [...], "count": N}`).
+`StrandClient.probe_matches(query, *, limit=5)` wraps it and returns `list[ProbeMatch]` (frozen dataclass:
+`id`, `name`, `archetype`, `score`; `.to_dict()`), dropping malformed items in one place.
+`Config.api_key` is excluded from `repr()` so the bearer token never leaks into tracebacks.
 
 ## Writing a splice
 
@@ -157,18 +162,19 @@ from strand_splice.core.contract import BaseSplice, SpliceResult
 class Splice(BaseSplice):
     name = "shout"
     description = "Uppercase the input via Strand"
+    intent = "read"  # "write" only for splices that intentionally distill into memory
 
     def configure_parser(self, parser):
         add_input_arguments(parser)
 
     def run(self, args, ctx):
         captured = capture(args)  # CaptureResult(text, source, mime_type)
-        data = {"input_source": captured.source, "snippet": captured.text}
+        base = {"input_source": captured.source, "snippet": captured.text}
         if ctx.dry_run:
-            return SpliceResult(text=f"[dry-run] would send: {captured.text}", data=data)
+            return SpliceResult.persona(f"[dry-run] would send: {captured.text}", signal=False, **base)
         reply = ctx.client.complete([{"role": "user", "content": captured.text}],
-                                    system_prompt="Reply in uppercase.")
-        return SpliceResult(text=reply, data=data)
+                                    system_prompt="Reply in uppercase.", distill=False)
+        return SpliceResult.persona(reply, **base)  # data: intent, input_source, signal, matched_entities, matches, snippet
 ```
 
 See `ARCHITECTURE.md` for design and `CONSTRAINTS.md` for the rules splices must follow.

@@ -38,12 +38,12 @@ def _load_json(path: Path) -> dict[str, Any]:
 class Config:
     socket_path: str | None
     tcp_url: str
-    api_key: str | None = None
+    api_key: str | None = field(default=None, repr=False)  # never leak the bearer token
     model: str | None = None
     timeout: float = 120.0
     max_input_chars: int = DEFAULT_MAX_INPUT_CHARS
     notify_replace_id: int | None = None
-    splice: dict[str, Any] = field(default_factory=dict)
+    splice: dict[str, Any] = field(default_factory=dict, repr=False)  # raw config may hold api_key
 
 
 def resolve_socket_path(env: Mapping[str, str]) -> str | None:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from dataclasses import dataclass
 from typing import Any, Sequence
 
 import httpx
@@ -13,19 +14,60 @@ BASE_URL = "http://strand"
 
 
 class StrandError(Exception):
-    """Base class for client errors."""
+    """Base class for client errors. `code` is the stable `error_code` for `--json`."""
+
+    code: str = "strand_error"
 
 
 class StrandUnreachableError(StrandError):
     """The Strand daemon could not be contacted (socket missing, refused, timeout)."""
 
+    code = "strand_unreachable"
+
 
 class StrandUpstreamError(StrandError):
     """Strand answered, but the upstream model/provider failed (5xx / bad payload)."""
 
+    code = "strand_upstream"
+
 
 class StrandRequestError(StrandError):
     """Strand rejected the request (4xx, e.g. auth)."""
+
+    code = "strand_request"
+
+
+@dataclass(frozen=True)
+class ProbeMatch:
+    """One normalised `/v1/memory/probe` match."""
+
+    id: int | str | None
+    name: str
+    archetype: str | None
+    score: float | None
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"id": self.id, "name": self.name, "archetype": self.archetype, "score": self.score}
+
+
+def _parse_match(item: Any) -> ProbeMatch | None:
+    """Normalise one raw match; None if it is not a usable object."""
+    if not isinstance(item, dict):
+        return None
+    ident = item.get("id")
+    if isinstance(ident, bool) or not isinstance(ident, (int, str)):
+        ident = None
+    name = item.get("name")
+    archetype = item.get("archetype")
+    score = item.get("score")
+    if isinstance(score, bool) or not isinstance(score, (int, float)):
+        score = None
+    return ProbeMatch(
+        id=ident,
+        name=name if isinstance(name, str) else "",
+        archetype=archetype if isinstance(archetype, str) else None,
+        score=float(score) if score is not None else None,
+    )
 
 
 def new_session_id() -> str:
@@ -130,7 +172,6 @@ class StrandClient:
         except (ValueError, KeyError, IndexError, TypeError) as exc:
             raise StrandUpstreamError("Malformed completion response from Strand") from exc
 
-
     def probe(self, query: str, *, limit: int = 5) -> dict[str, Any]:
         """POST /v1/memory/probe: cheap memory lookup, no LLM call.
 
@@ -151,3 +192,12 @@ class StrandClient:
         if not isinstance(data, dict):
             raise StrandUpstreamError("Malformed probe response from Strand")
         return data
+
+    def probe_matches(self, query: str, *, limit: int = 5) -> list[ProbeMatch]:
+        """`probe()` with the `matches` list normalised into `ProbeMatch`es.
+
+        A missing or non-list `matches` yields `[]`; non-object items are dropped."""
+        raw = self.probe(query, limit=limit).get("matches")
+        if not isinstance(raw, list):
+            return []
+        return [m for m in map(_parse_match, raw) if m is not None]

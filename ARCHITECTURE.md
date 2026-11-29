@@ -8,7 +8,7 @@ src/strand_splice/
     strand_client.py  httpx client (UDS first, TCP fallback), error classes
     capture.py        input readers returning `CaptureResult(text, source, mime_type)` (text, stdin, wl-paste primary/clipboard/`--selection-or-clipboard`; image-only offers via `--list-types` are OCRed with the `tesseract` CLI or rejected; `text/uri-list` pointing at a local image file is OCRed from the file); normalise + clamp
     surface.py        output adapters (notify, stdout/JSON)
-    contract.py       BaseSplice ABC, SpliceContext, SpliceResult
+    contract.py       BaseSplice ABC (`intent`), SpliceContext, SpliceResult (+ `SpliceResult.persona()`)
   splices/
     _template/        copy-paste starter (never loaded)
     react/            splice.py (run + quiet gate), prompt.py (prompt, NO_SIGNAL)
@@ -52,8 +52,9 @@ tests/                offline pytest suite (tests/splices/ per-splice)
   `False` sends `X-Strand-Distill: false` (ephemeral; Strand must not distill the
   exchange into `memory.db`), `True` sends `true`, `None` (default) omits the
   header so Strand applies its own default.
-- Error classes: `StrandUnreachableError` (connect/timeout), `StrandUpstreamError`
-  (5xx or malformed body), `StrandRequestError` (4xx, e.g. auth).
+- `probe_matches(query, *, limit=5)` wraps `probe()` and returns `list[ProbeMatch]` (frozen dataclass `id`, `name`, `archetype`, `score` with `.to_dict()`); non-list `matches` give `[]`, non-object items are dropped, wrongly typed fields become `None`/`""`.
+- Error classes, each with a stable `code` (surfaced as `error_code` in `--json`): `StrandUnreachableError` (`strand_unreachable`; connect/timeout), `StrandUpstreamError` (`strand_upstream`; 5xx or malformed body), `StrandRequestError` (`strand_request`; 4xx, e.g. auth), base `StrandError` (`strand_error`). `CaptureError.code` defaults to `capture_error`; also `empty_input`, `image_no_ocr`, `image_too_large`, `capture_failed`.
+- `Config.api_key` (and the raw `splice` dict) are `repr=False`, so tokens never appear in `repr()`/tracebacks.
 - A `transport=` parameter allows injecting `httpx.MockTransport` in tests.
 
 ## Surfaces
@@ -71,7 +72,9 @@ falls back to stdout. `--json` always goes to stdout. A non-zero `notify-send` e
 **Error toasts:** in `cli.main`, a `CaptureError`/`StrandError` still prints to stderr and
 exits 1; if the resolved surface is `notify` and `--json` is not set it also emits a
 `Strand Splice: error` toast (`urgency="critical"`, `timeout_ms=5000`) so failures from
-desktop shortcuts are visible.
+desktop shortcuts are visible. With `--json` the error payload is `{"ok": false, "title", "text", "error_code": exc.code}`.
+
+**Persona contract:** `BaseSplice.intent` (`"read"` default | `"write"`) and `SpliceResult.persona(text, *, input_source, snippet, intent="read", signal=True, matches=(), extra=None, **result_fields)` guarantee every `data` dict has `intent`, `input_source`, `signal` (bool), `matched_entities` (int), `matches` (list of dicts) and `snippet` (str); splice-specific keys go in `extra` and cannot override the baseline.
 
 **Capture result and OCR:** `capture(args, max_chars)` returns a frozen
 `CaptureResult(text, source, mime_type=None)`; `source` is `text`, `stdin`, `selection`,
@@ -91,6 +94,8 @@ If it is an existing local file with an image extension (`.png`, `.jpg`, `.jpeg`
 (`tesseract <path> stdout quiet`, `timeout=10`); `mime_type` is guessed from the extension
 (`image/png`, `image/jpeg`, ...). Failure, `--no-ocr`, missing tesseract or empty output raises the same
 image `CaptureError`. A uri-list that is not a local existing image file falls through to the normal text read.
+
+**Image hardening:** raw `wl-paste` image payloads and `text/uri-list` files are limited to `MAX_IMAGE_BYTES` (20 MiB, `image_too_large`); files are `os.stat`ed and must satisfy `stat.S_ISREG` (`capture_failed` otherwise, so FIFOs/devices are never read). `tesseract` always receives `str(path.resolve())`, so a leading `-` can never be parsed as a flag. With several `image/*` types the order is `image/png`, `image/jpeg`, `image/webp`, `image/tiff`, `image/bmp`, then the first other `image/*`.
 
 **Capture guardrails:** `capture(args, max_chars)` collapses blank-line runs, strips
 trailing whitespace and clamps to `Config.max_input_chars` (`max_input_chars` in the
@@ -120,6 +125,7 @@ is normalised to `[NO_SIGNAL]`, `data["signal"]=False`, and `quiet=True` when
 With `--no-signal-toast` (or `react.no_signal_toast` in the config) on a notify surface,
 the quiet result is replaced by a brief "No connection in memory" toast
 (`quiet=False`, `transient=True`, `urgency="normal"`, `timeout_ms=1200`; low urgency is filtered by Plasma); default stays silent.
+**Prompt-injection framing:** the snippet is sent as `<untrusted_capture>\n...\n</untrusted_capture>` (a literal `<untrusted_capture` tag inside the capture is defanged) and the system prompt says to treat it purely as data. `react` calls `ctx.client.probe_matches()` and builds results with `SpliceResult.persona()`; `data` also has `context` and `probed`.
 Only core modules are used; no direct `httpx`/`subprocess`.
 
 ## Black-box boundary

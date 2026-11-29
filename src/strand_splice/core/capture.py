@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import argparse
+import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import urllib.parse
@@ -15,10 +17,24 @@ from typing import TextIO
 
 
 DEFAULT_MAX_CHARS = 4000
+MAX_IMAGE_BYTES = 20 * 1024 * 1024  # 20 MiB cap on any image handed to OCR
+
+IMAGE_ERROR = "Clipboard contains an image, not text"
 
 
 class CaptureError(Exception):
-    """Input could not be obtained."""
+    """Input could not be obtained.
+
+    `code` is a stable machine-readable reason (`--json` emits it as `error_code`):
+    `empty_input`, `image_no_ocr`, `image_too_large`, `capture_failed`, or the
+    generic `capture_error`."""
+
+    code: str = "capture_error"
+
+    def __init__(self, message: str = "", code: str | None = None) -> None:
+        super().__init__(message)
+        if code is not None:
+            self.code = code
 
 
 @dataclass(frozen=True)
@@ -34,7 +50,7 @@ class CaptureResult:
 
 def from_text(text: str) -> str:
     if not text.strip():
-        raise CaptureError("--text was empty")
+        raise CaptureError("--text was empty", "empty_input")
     return text
 
 
@@ -42,7 +58,7 @@ def from_stdin(stream: TextIO | None = None) -> str:
     stream = stream or sys.stdin
     data = stream.read()
     if not data.strip():
-        raise CaptureError("stdin was empty")
+        raise CaptureError("stdin was empty", "empty_input")
     return data
 
 
@@ -56,6 +72,8 @@ def _is_text_type(mime: str) -> bool:
 class _EmptyCapture(CaptureError):
     """Selection/clipboard is empty or unavailable (eligible for fallback)."""
 
+    code = "empty_input"
+
 
 def _list_types(extra: list[str], what: str) -> list[str]:
     try:
@@ -67,20 +85,34 @@ def _list_types(extra: list[str], what: str) -> list[str]:
             check=False,
         )
     except (OSError, subprocess.SubprocessError) as exc:
-        raise CaptureError(f"wl-paste failed: {exc}") from exc
+        raise CaptureError(f"wl-paste failed: {exc}", "capture_failed") from exc
     if proc.returncode != 0:
         raise _EmptyCapture(f"The {what} is empty or unavailable")
     return [t.strip() for t in proc.stdout.splitlines() if t.strip()]
 
 
+_IMAGE_PREFERENCE = ("image/png", "image/jpeg", "image/webp", "image/tiff", "image/bmp")
+
+
 def _image_type(types: list[str]) -> str | None:
-    """The first image/* MIME type if the offer has an image but no text."""
+    """The preferred image/* MIME type if the offer has an image but no text.
+
+    Order is deterministic: png, jpeg, webp, tiff, bmp, then the first other image/*."""
     if any(_is_text_type(t) for t in types):
         return None
-    for t in types:
-        if t.lower().startswith("image/"):
-            return t.split(";", 1)[0].strip()
-    return None
+    images = [t.split(";", 1)[0].strip() for t in types if t.lower().startswith("image/")]
+    for preferred in _IMAGE_PREFERENCE:
+        for t in images:
+            if t.lower() == preferred:
+                return t
+    return images[0] if images else None
+
+
+def _too_large() -> CaptureError:
+    return CaptureError(
+        f"Image is larger than {MAX_IMAGE_BYTES // (1024 * 1024)} MiB; refusing to OCR",
+        "image_too_large",
+    )
 
 
 def _ocr_image(extra: list[str], mime: str, max_chars: int) -> str:
@@ -95,6 +127,8 @@ def _ocr_image(extra: list[str], mime: str, max_chars: int) -> str:
         )
         if img.returncode != 0 or not img.stdout:
             return ""
+        if len(img.stdout) > MAX_IMAGE_BYTES:
+            raise _too_large()
         ocr = subprocess.run(
             ["tesseract", "stdin", "stdout", "quiet"],
             input=img.stdout,
@@ -167,10 +201,21 @@ def _uri_list_image(extra: list[str]) -> tuple[Path, str] | None:
 
 def _ocr_file(path: Path, max_chars: int) -> str:
     """OCR a local image file with the `tesseract` CLI. Returns normalised,
-    clamped text, or "" on any failure."""
+    clamped text, or "" on any failure. Raises `CaptureError` for non-regular or
+    oversized files. The absolute resolved path is always passed so a name
+    starting with `-` can never be read as a tesseract flag."""
+    try:
+        resolved = path.resolve()
+        st = os.stat(resolved)
+    except OSError:
+        return ""
+    if not stat.S_ISREG(st.st_mode):
+        raise CaptureError("Image path is not a regular file", "capture_failed")
+    if st.st_size > MAX_IMAGE_BYTES:
+        raise _too_large()
     try:
         ocr = subprocess.run(
-            ["tesseract", str(path), "stdout", "quiet"],
+            ["tesseract", str(resolved), "stdout", "quiet"],
             capture_output=True,
             timeout=10,
             check=False,
@@ -190,7 +235,9 @@ def _read_wl(
     max_chars: int = DEFAULT_MAX_CHARS,
 ) -> CaptureResult:
     if shutil.which("wl-paste") is None:
-        raise CaptureError(f"wl-paste not found; install wl-clipboard to read the {what}")
+        raise CaptureError(
+            f"wl-paste not found; install wl-clipboard to read the {what}", "capture_failed"
+        )
     types = _list_types(extra, what)
     image_mime = _image_type(types)
     if image_mime is not None:
@@ -198,7 +245,7 @@ def _read_wl(
             text = _ocr_image(extra, image_mime, max_chars)
             if text:
                 return CaptureResult(text=text, source="image-ocr", mime_type=image_mime)
-        raise CaptureError("Clipboard contains an image, not text")
+        raise CaptureError(IMAGE_ERROR, "image_no_ocr")
     if _has_uri_list(types):
         found = _uri_list_image(extra)
         if found is not None:
@@ -207,7 +254,7 @@ def _read_wl(
                 text = _ocr_file(path, max_chars)
                 if text:
                     return CaptureResult(text=text, source="image-ocr", mime_type=mime)
-            raise CaptureError("Clipboard contains an image, not text")
+            raise CaptureError(IMAGE_ERROR, "image_no_ocr")
     try:
         proc = subprocess.run(
             ["wl-paste", *extra, "--no-newline"],
@@ -217,7 +264,7 @@ def _read_wl(
             check=False,
         )
     except (OSError, subprocess.SubprocessError) as exc:
-        raise CaptureError(f"wl-paste failed: {exc}") from exc
+        raise CaptureError(f"wl-paste failed: {exc}", "capture_failed") from exc
     if proc.returncode != 0 or not proc.stdout.strip():
         raise _EmptyCapture(f"The {what} is empty or unavailable")
     return CaptureResult(text=proc.stdout, source=source)
@@ -294,5 +341,6 @@ def _capture_raw(args: argparse.Namespace, max_chars: int) -> CaptureResult:
         except _EmptyCapture:
             return _read_wl([], "clipboard", "clipboard", ocr=ocr, max_chars=max_chars)
     raise CaptureError(
-        "No input given: use --text, --stdin, --selection, --clipboard or --selection-or-clipboard"
+        "No input given: use --text, --stdin, --selection, --clipboard or --selection-or-clipboard",
+        "empty_input",
     )

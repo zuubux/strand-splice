@@ -91,9 +91,13 @@ def main(argv: Sequence[str] | None = None, splices: dict[str, BaseSplice] | Non
     try:
         result = splices[args.splice_name].run(args, ctx)
     except CaptureError as exc:
-        result = SpliceResult(text=f"Input error: {exc}", ok=False)
+        result = SpliceResult(
+            text=f"Input error: {exc}", ok=False, data={"error_code": exc.code}
+        )
     except StrandError as exc:
-        result = SpliceResult(text=f"Strand error: {exc}", ok=False)
+        result = SpliceResult(
+            text=f"Strand error: {exc}", ok=False, data={"error_code": exc.code}
+        )
     except KeyboardInterrupt:
         return 130
     if not result.ok:

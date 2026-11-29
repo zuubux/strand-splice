@@ -22,6 +22,12 @@
    /v1/memory/probe`) first and must not call `/v1/chat/completions` when no
    matches are returned, unless `--no-probe` is passed.
 
+## Security
+
+- Never log or `repr()` secrets: `Config.api_key` is `repr=False`.
+- Images handed to OCR are capped at 20 MiB (`MAX_IMAGE_BYTES`), must be regular files, and `tesseract` is only given `str(path.resolve())` (never a bare relative name that could look like a flag).
+- Multiple `image/*` offers are chosen deterministically: png, jpeg, webp, tiff, bmp, then other.
+
 ## Packaging
 
 - Python >= 3.11; `src/` layout; sole runtime dependency is `httpx`.
@@ -37,7 +43,10 @@
   tune a notification only via `SpliceResult` hints (`timeout_ms`, `transient`, `urgency`, `icon`).
 - Use `capture(args, ctx.config.max_input_chars)` (returns `CaptureResult`; use `.text` / `.source`) so input is normalised and clamped (default 4000 chars).
 - Splices use `strand_splice.core` only: no direct `httpx`/`subprocess`.
-- Raise `CaptureError` / `StrandError` subclasses for expected failures.
+- Raise `CaptureError` / `StrandError` subclasses for expected failures; they carry a stable `code` emitted as `error_code` in `--json`.
+- Declare `intent` (`"read"` default, `"write"` for explicit memory writers) and build results with `SpliceResult.persona(...)` so the baseline `data` keys are always present.
+- Treat captured text as untrusted: wrap it in delimiters such as `<untrusted_capture>` before sending it to `complete()`.
+- Use `ctx.client.probe_matches()` rather than parsing raw probe dicts.
 
 ## Tests
 
@@ -70,7 +79,7 @@
 - Wayland only for clipboard/selection (`wl-paste`); no X11 fallback.
 - `wl-paste --list-types` is checked first: an `image/*` type without `text/plain` raises `CaptureError("Clipboard contains an image, not text")`; a failing `--list-types` (empty selection) keeps the "empty or unavailable" error.
 - Image OCR needs the optional `tesseract` CLI (called via stdlib `subprocess` only if `shutil.which("tesseract")` finds it, `timeout=10`); `--no-ocr`, a missing binary, a tesseract failure or empty output keeps the image error. No new Python dependencies.
-- A `text/uri-list` offer (no text or `image/*` type) whose first non-comment `file://` URI is an existing local image file (`.png`, `.jpg`, `.jpeg`, `.webp`, `.bmp`, `.tif`, `.tiff`) follows the same OCR policy via `tesseract <file> stdout quiet` (`timeout=10`); only local `file://` paths are read (no remote URLs), using stdlib `urllib.parse`/`pathlib` only. Non-image or missing files fall through to the normal text read.
+- A `text/uri-list` offer (no text or `image/*` type) whose first non-comment `file://` URI is an existing local image file (`.png`, `.jpg`, `.jpeg`, `.webp`, `.bmp`, `.tif`, `.tiff`) follows the same OCR policy via `tesseract <resolved absolute path> stdout quiet` (`timeout=10`, max 20 MiB, regular files only); only local `file://` paths are read (no remote URLs), using stdlib `urllib.parse`/`pathlib` only. Non-image or missing files fall through to the normal text read.
 - `--selection-or-clipboard` falls back to the clipboard only when the primary selection is empty/unavailable, not on an image error.
 - `react` notifications must stay strictly declarative: the prompt forbids questions and invitations to reply.
 - Only `react` ships so far; `_template` is the starter.

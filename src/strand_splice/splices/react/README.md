@@ -38,10 +38,12 @@ splice --json react --selection
   screenshot saved to disk; `.png`/`.jpg`/`.jpeg`/`.webp`/`.bmp`/`.tif`/`.tiff`), `react` OCRs the file with
   `tesseract <file> stdout quiet` under the same rules (`input_source: image-ocr`, same default context;
   `--no-ocr`, missing `tesseract`, failure or empty text raise "Clipboard contains an image, not text").
-- **`--context`:** optional note; the completion message becomes `Context: <context>\n\n<snippet>`,
+- **Prompt-injection guard:** the captured text is sent inside `<untrusted_capture>...</untrusted_capture>` and the system prompt tells the model to treat it as data only; a literal tag inside the capture is defanged.
+- **Image limits:** OCR inputs over 20 MiB or non-regular files fail with `error_code` `image_too_large` / `capture_failed`; `tesseract` receives the resolved absolute path; with several `image/*` types png > jpeg > webp > tiff > bmp > other is used.
+- **`--context`:** optional note; the completion message becomes `Context: <context>\n\n<untrusted_capture>...</untrusted_capture>`,
   while `probe()` still queries only the snippet.
-- **Persona-grade `data`** (identical keys for `[NO_SIGNAL]` and signal results; `--json` shows them):
-  `input_source` (`text`/`stdin`/`selection`/`clipboard`/`image-ocr`), `context`, `matched_entities`,
+- **Persona-grade `data`** (built with `SpliceResult.persona()`; identical keys for `[NO_SIGNAL]` and signal results; `--json` shows them; `intent` is `"read"`):
+  `intent`, `input_source` (`text`/`stdin`/`selection`/`clipboard`/`image-ocr`), `context`, `matched_entities`,
   `matches` (`[{"id", "name", "archetype", "score"}]`), `signal`, `probed`, `snippet`. `text` stays
   a short human-facing sentence; orchestrators should read `data`, not parse prose.
 - **Quiet gate:** `--quiet-if-irrelevant` (default on when the surface resolves
@@ -57,7 +59,8 @@ splice --json react --selection
 - **Ephemeral:** every request carries `X-Strand-Distill: false` (via
   `complete(..., distill=False)`), so highlighted-snippet checks, including
   hotkey probes, are never distilled into Strand's `memory.db`.
-- Exit codes: 0 ok (including no signal), 1 input/Strand error.
+- Matches come from `ctx.client.probe_matches()` (typed `ProbeMatch`).
+- Exit codes: 0 ok (including no signal), 1 input/Strand error (`--json` adds `error_code`).
 
 ## KDE Plasma shortcut
 

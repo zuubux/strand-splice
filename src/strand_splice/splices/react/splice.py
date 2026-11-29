@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import argparse
+from typing import Any
 
 from strand_splice.core.capture import add_input_arguments, capture
 from strand_splice.core.contract import BaseSplice, SpliceContext, SpliceResult
+from strand_splice.core.strand_client import ProbeMatch
 from strand_splice.core.surface import resolve_surface
 
 from .prompt import NO_SIGNAL, SYSTEM_PROMPT, build_messages, is_no_signal
@@ -19,6 +21,7 @@ OCR_CONTEXT = "OCR text captured from a desktop screenshot"
 class Splice(BaseSplice):
     name = "react"
     description = "Cross-reference highlighted text against Strand's working memory"
+    intent = "read"
 
     def configure_parser(self, parser: argparse.ArgumentParser) -> None:
         add_input_arguments(parser)
@@ -53,12 +56,20 @@ class Splice(BaseSplice):
         if effective_context is None and captured.source == "image-ocr":
             effective_context = OCR_CONTEXT
 
+        def result(
+            text: str, signal: bool, matches: list[ProbeMatch], probed: bool, **fields: Any
+        ) -> SpliceResult:
+            extra = {"context": effective_context, "probed": probed}
+            if ctx.dry_run:
+                extra["dry_run"] = True
+            return SpliceResult.persona(
+                text, title=TITLE, intent=self.intent, input_source=captured.source,
+                snippet=snippet, signal=signal, matches=matches, extra=extra, **fields,
+            )
+
         if ctx.dry_run:
-            return SpliceResult(
-                text=f"[dry-run] would ask Strand to cross-reference: {snippet}",
-                title=TITLE,
-                data={"dry_run": True, "snippet": snippet, "input_source": captured.source,
-                      "context": effective_context},
+            return result(
+                f"[dry-run] would ask Strand to cross-reference: {snippet}", False, [], False
             )
 
         quiet_opt = args.quiet_if_irrelevant
@@ -71,55 +82,29 @@ class Splice(BaseSplice):
             toast_opt = isinstance(react_cfg, dict) and react_cfg.get("no_signal_toast") is True
         toast = bool(toast_opt) and resolve_surface(ctx.surface, ctx.json_output) == "notify"
 
-        def no_signal_result(extra: dict) -> SpliceResult:
+        def no_signal(matches: list[ProbeMatch], probed: bool) -> SpliceResult:
             quiet = bool(quiet_opt)
             if quiet and toast:
-                return SpliceResult(
-                    text=TOAST_TEXT, title=TITLE, data=extra, quiet=False,
+                return result(
+                    TOAST_TEXT, False, matches, probed, quiet=False,
                     transient=True, urgency="normal", timeout_ms=1200,
                 )
-            return SpliceResult(text=NO_SIGNAL, title=TITLE, data=extra, quiet=quiet)
+            return result(NO_SIGNAL, False, matches, probed, quiet=quiet)
 
-        matches: list[dict] = []
-        probed = False
-        if not args.no_probe:
+        matches: list[ProbeMatch] = []
+        probed = not args.no_probe
+        if probed:
             # Stage 1: cheap memory probe. No matches -> no LLM call.
-            # Strand's wire schema is {"matches": [...], "count": N}.
-            probe_res = ctx.client.probe(snippet)
-            raw_matches = probe_res.get("matches", [])
-            if not isinstance(raw_matches, list):
-                raw_matches = []
-            probed = True
-            matches = [
-                {"id": m.get("id"), "name": m.get("name"),
-                 "archetype": m.get("archetype"), "score": m.get("score")}
-                for m in raw_matches if isinstance(m, dict)
-            ]
+            matches = ctx.client.probe_matches(snippet)
+            if not matches:
+                return no_signal(matches, probed)
 
-        def make_data(signal: bool) -> dict:
-            return {
-                "input_source": captured.source,
-                "context": effective_context,
-                "matched_entities": len(matches),
-                "matches": matches,
-                "signal": signal,
-                "probed": probed,
-                "snippet": snippet,
-            }
-
-        if probed and not matches:
-            return no_signal_result(make_data(False))
-
-        # Stage 2: read-only synthesis; distill=False keeps it ephemeral.
-        messages = build_messages(snippet)
-        if effective_context:
-            messages = [{"role": "user",
-                         "content": f"Context: {effective_context}\n\n{snippet}"}]
+        # Stage 2: read-only synthesis; distill=False keeps it ephemeral. The capture
+        # is framed in <untrusted_capture> so clipboard/OCR text cannot inject instructions.
         reply = ctx.client.complete(
-            messages, system_prompt=SYSTEM_PROMPT, distill=False
+            build_messages(snippet, effective_context),
+            system_prompt=SYSTEM_PROMPT, distill=False,
         ).strip()
-        no_signal = is_no_signal(reply) or not reply
-
-        if no_signal:
-            return no_signal_result(make_data(False))
-        return SpliceResult(text=reply, title=TITLE, data=make_data(True))
+        if not reply or is_no_signal(reply):
+            return no_signal(matches, probed)
+        return result(reply, True, matches, probed)
