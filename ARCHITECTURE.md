@@ -53,7 +53,7 @@ tests/                offline pytest suite (tests/splices/ per-splice)
   `False` sends `X-Strand-Distill: false` (ephemeral; Strand must not distill the
   exchange into `memory.db`), `True` sends `true`, `None` (default) omits the
   header so Strand applies its own default.
-- `probe_matches(query, *, limit=5)` wraps `probe()` and returns `list[ProbeMatch]` (frozen dataclass `id`, `name`, `archetype`, `score` with `.to_dict()`); non-list `matches` give `[]`, non-object items are dropped, wrongly typed fields become `None`/`""`.
+- `probe_matches(query, *, limit=5)` wraps `probe()` and returns `list[ProbeMatch]` (frozen dataclass `id`, `name`, `archetype`, `score` plus defaulted `summary`, `confidence`, `edges: tuple[ProbeEdge, ...]`, with `.to_dict()`; `ProbeEdge` = `relation`, `source`, `target`, `weight`, `confidence`); non-list `matches` give `[]`, non-object items are dropped, wrongly typed fields become `None`/`""`/`()`. Edges that are not objects or have neither `source` nor `target` are dropped; bools, NaN/inf and non-numbers for `weight`/`confidence`/`score` become `None`; a blank summary becomes `None`. Both `react` and `dossier` emit these in `--json` `matches`.
 - Error classes, each with a stable `code` (surfaced as `error_code` in `--json`): `StrandUnreachableError` (`strand_unreachable`; connect/timeout), `StrandUpstreamError` (`strand_upstream`; 5xx or malformed body), `StrandRequestError` (`strand_request`; 4xx, e.g. auth), base `StrandError` (`strand_error`). `CaptureError.code` defaults to `capture_error`; also `empty_input`, `image_no_ocr`, `image_too_large`, `capture_failed`.
 - `Config.api_key` (and the raw `splice` dict) are `repr=False`, so tokens never appear in `repr()`/tracebacks.
 - A `transport=` parameter allows injecting `httpx.MockTransport` in tests.
@@ -117,7 +117,7 @@ if `matches` is empty, return `[NO_SIGNAL]` (`signal=False`, `probed=True`,
 "OCR text captured from a desktop screenshot" for `image-ocr`) the user message is
 `Context: <context>\n\n<snippet>`; `probe()` always queries the bare snippet. Every result's
 `data` has `input_source`, `context`, `matched_entities`, `matches` (`id`, `name`, `archetype`,
-`score` per probe match), `signal`, `probed`, `snippet`. `react` and `_template` are the
+`score`, `summary`, `confidence`, `edges` per probe match), `signal`, `probed`, `snippet`. `react` and `_template` are the
 reference model for the future Persona consumer. Strand injects its memory delta
 server-side, so the splice sends only the snippet (plus context). It always passes `distill=False`, so background/hotkey probes are
 ephemeral and never trigger distillation into Strand's memory. A reply equal to `[NO_SIGNAL]` (tolerating whitespace/quotes) or empty
@@ -134,9 +134,15 @@ Only core modules are used; no direct `httpx`/`subprocess`.
 `intent = "read"`, zero LLM. Flow: validate `--limit` (1-20, default 5; else
 `CaptureError(code="invalid_argument")`) -> capture (standard input flags, default primary
 selection) -> `ctx.client.probe_matches(text, limit=limit)` -> format. `complete()` is never
-called and nothing is written to memory. `text` is `No matching entities in memory.` or one
-`Name [archetype] (score:.2f)` line per match (archetype/score omitted when absent). `data` is built
-with `SpliceResult.persona()` (`signal=bool(matches)`) plus `extra` `limit` and `probed`. With
+called and nothing is written to memory. By default `text` is `No matching entities in memory.` or one block per match, separated by a blank line: a header
+`Name [archetype] (score:.2f) conf C` (parts omitted when absent), the indented summary, then one indented line per
+edge. Strand omits the matched entity from each edge (incoming: only `source`, `target=None`; outgoing: only
+`target`, `source=None`), so: only `source` (or `target` is the entity) -> `<- relation: source`; only `target` (or
+`source` is the entity) -> `-> relation: target`; the `source -[relation]-> target` fallback is used only when both
+are set and neither matches the entity (by id or case-insensitive name). `(weight, conf)` is appended when present.
+`--compact` keeps one `Name [archetype] (score:.2f)` line per match. `data` is built
+with `SpliceResult.persona()` (`signal=bool(matches)`) plus `extra` `limit`, `probed` and `compact`;
+`matches` always carries the full graph context regardless of `--compact`. With
 `--dry-run` no request is made: `text` is `[dry-run] would probe (limit=N): <snippet>`, `probed=False`,
 `signal=False`, `matches=[]`. The result is not `quiet` (explicit on-demand lookup). Only core
 modules are used; no direct `httpx`/`subprocess`.

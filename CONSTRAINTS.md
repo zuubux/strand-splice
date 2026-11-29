@@ -82,6 +82,8 @@
 - `react` notifications must stay strictly declarative: the prompt forbids questions and invitations to reply.
 - Shipped splices: `react` and `dossier`; `_template` is the starter.
 - `dossier` is a zero-LLM lookup: it only calls `probe_matches()` and never `complete()`.
+- `ProbeMatch` graph fields (`summary`, `confidence`, 1-hop `edges`) are optional with defaults; their probe wire shape is assumed from Strand's schema and only covered by mocked-transport tests. Malformed edges are dropped, never raised.
+- Probe edges omit the matched entity: incoming edges carry only `source`, outgoing only `target`. `dossier` derives direction from which endpoint is present (and falls back to id/name matching); `ProbeEdge` itself stays a raw passthrough.
 - `react` quality depends on Strand's probe and memory injection; it sends no memory itself.
 - The `/v1/memory/probe` response shape (`{"matches": [...], "count": N}`) follows Strand's wire schema, but is covered by mocked-transport tests.
 - The `X-Strand-Distill` contract is tested with mocked transports (the header is sent, not its effect).

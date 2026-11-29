@@ -291,8 +291,8 @@ def test_data_has_matches_source_and_context(env, capsys):
     assert run(["--json", "react", "--text", "bolt", "--context", "from email"]) == 0
     p = json.loads(capsys.readouterr().out)
     assert p["matches"] == [
-        {"id": "e1", "name": "M3 bolt", "archetype": "part", "score": 0.9},
-        {"id": "e2", "name": "Bracket", "archetype": None, "score": None},
+        {"id": "e1", "name": "M3 bolt", "archetype": "part", "score": 0.9, "summary": None, "confidence": None, "edges": []},
+        {"id": "e2", "name": "Bracket", "archetype": None, "score": None, "summary": None, "confidence": None, "edges": []},
     ]
     assert p["input_source"] == "text" and p["context"] == "from email"
     assert p["matched_entities"] == 2 and p["signal"] is True and p["probed"] is True
@@ -367,4 +367,18 @@ def test_react_data_has_persona_baseline(env, capsys):
     assert run(["--json", "react", "--selection"]) == 0
     p = json.loads(capsys.readouterr().out)
     assert p["intent"] == "read" and p["signal"] is True and p["matched_entities"] == 1
-    assert p["matches"] == [{"id": 3, "name": "M3", "archetype": "part", "score": 0.9}]
+    assert p["matches"] == [{"id": 3, "name": "M3", "archetype": "part", "score": 0.9, "summary": None, "confidence": None, "edges": []}]
+
+
+def test_react_json_preserves_graph_context(env, capsys):
+    env["matches"] = [{
+        "id": 3, "name": "M3", "summary": "A bolt.", "confidence": 0.6,
+        "edges": [{"relation": "fits", "source": 3, "target": "Bracket", "weight": 1}, "junk"],
+    }]
+    env["reply"] = "Ties to M3."
+    assert run(["--json", "react", "--text", "bolt"]) == 0
+    m = json.loads(capsys.readouterr().out)["matches"][0]
+    assert m["summary"] == "A bolt." and m["confidence"] == 0.6
+    assert m["edges"] == [
+        {"relation": "fits", "source": 3, "target": "Bracket", "weight": 1.0, "confidence": None}
+    ]

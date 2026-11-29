@@ -37,17 +37,74 @@ class StrandRequestError(StrandError):
     code = "strand_request"
 
 
+def _number(value: Any) -> float | None:
+    """A real number as float; bools and non-numbers (and NaN/inf) give None."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    number = float(value)
+    return number if number == number and number not in (float("inf"), float("-inf")) else None
+
+
+def _endpoint(value: Any) -> int | str | None:
+    """An edge endpoint (entity id or name); empty strings, bools and other types give None."""
+    if isinstance(value, bool) or not isinstance(value, (int, str)):
+        return None
+    return value if value != "" else None
+
+
+@dataclass(frozen=True)
+class ProbeEdge:
+    """One 1-hop relationship attached to a probe match."""
+
+    relation: str
+    source: int | str | None
+    target: int | str | None
+    weight: float | None = None
+    confidence: float | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "relation": self.relation, "source": self.source, "target": self.target,
+            "weight": self.weight, "confidence": self.confidence,
+        }
+
+
 @dataclass(frozen=True)
 class ProbeMatch:
-    """One normalised `/v1/memory/probe` match."""
+    """One normalised `/v1/memory/probe` match (with optional summary, confidence, 1-hop edges)."""
 
     id: int | str | None
     name: str
     archetype: str | None
     score: float | None
+    summary: str | None = None
+    confidence: float | None = None
+    edges: tuple[ProbeEdge, ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
-        return {"id": self.id, "name": self.name, "archetype": self.archetype, "score": self.score}
+        return {
+            "id": self.id, "name": self.name, "archetype": self.archetype, "score": self.score,
+            "summary": self.summary, "confidence": self.confidence,
+            "edges": [e.to_dict() for e in self.edges],
+        }
+
+
+def _parse_edge(item: Any) -> ProbeEdge | None:
+    """Normalise one raw edge; None if it is not an object or has neither endpoint."""
+    if not isinstance(item, dict):
+        return None
+    source = _endpoint(item.get("source"))
+    target = _endpoint(item.get("target"))
+    if source is None and target is None:
+        return None
+    relation = item.get("relation")
+    return ProbeEdge(
+        relation=relation.strip() if isinstance(relation, str) else "",
+        source=source,
+        target=target,
+        weight=_number(item.get("weight")),
+        confidence=_number(item.get("confidence")),
+    )
 
 
 def _parse_match(item: Any) -> ProbeMatch | None:
@@ -59,14 +116,20 @@ def _parse_match(item: Any) -> ProbeMatch | None:
         ident = None
     name = item.get("name")
     archetype = item.get("archetype")
-    score = item.get("score")
-    if isinstance(score, bool) or not isinstance(score, (int, float)):
-        score = None
+    summary = item.get("summary")
+    raw_edges = item.get("edges")
+    edges = (
+        tuple(e for e in map(_parse_edge, raw_edges) if e is not None)
+        if isinstance(raw_edges, list) else ()
+    )
     return ProbeMatch(
         id=ident,
         name=name if isinstance(name, str) else "",
         archetype=archetype if isinstance(archetype, str) else None,
-        score=float(score) if score is not None else None,
+        score=_number(item.get("score")),
+        summary=summary.strip() if isinstance(summary, str) and summary.strip() else None,
+        confidence=_number(item.get("confidence")),
+        edges=edges,
     )
 
 

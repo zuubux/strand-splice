@@ -44,7 +44,8 @@ splice --json react --selection
   while `probe()` still queries only the snippet.
 - **Persona-grade `data`** (built with `SpliceResult.persona()`; identical keys for `[NO_SIGNAL]` and signal results; `--json` shows them; `intent` is `"read"`):
   `intent`, `input_source` (`text`/`stdin`/`selection`/`clipboard`/`image-ocr`), `context`, `matched_entities`,
-  `matches` (`[{"id", "name", "archetype", "score"}]`), `signal`, `probed`, `snippet`. `text` stays
+  `matches` (`[{"id", "name", "archetype", "score", "summary", "confidence", "edges"}]`; `edges` are 1-hop
+  `{"relation", "source", "target", "weight", "confidence"}`, preserved from the probe but not sent to the model), `signal`, `probed`, `snippet`. `text` stays
   a short human-facing sentence; orchestrators should read `data`, not parse prose.
 - **Quiet gate:** `--quiet-if-irrelevant` (default on when the surface resolves
   to `notify`; `--no-quiet-if-irrelevant` to disable) suppresses the

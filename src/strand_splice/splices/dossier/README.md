@@ -9,6 +9,7 @@ splice dossier --selection             # Wayland primary selection (also the def
 splice dossier --clipboard
 printf 'text' | splice dossier --stdin
 splice --json dossier --selection-or-clipboard --limit 10
+splice dossier --text "Keychron" --compact   # one line per entity
 splice dossier --text "Keychron" --dry-run   # no Strand call
 ```
 
@@ -22,20 +23,39 @@ splice dossier --text "Keychron" --dry-run   # no Strand call
 | `--text TEXT` | Use this text (`-` reads stdin) |
 | `--stdin` | Read stdin |
 | `--no-ocr` | Never OCR an image clipboard |
+| `--compact` | One line per entity; omit summary and relationships from `text` (`--json` still has them) |
 | `--limit N` | Maximum matches to return, `1`-`20` (default `5`). Out of range fails with `error_code` `invalid_argument` (exit 1) |
 
 Global flags (`--json`, `--surface`, `--dry-run`) work as for every splice.
 
 ## Output
 
-`text` is `No matching entities in memory.` when nothing matches; otherwise one
-line per match: `Name [archetype] (score)`, e.g. `Keychron K2 Pro [system] (0.90)`
+`text` is `No matching entities in memory.` when nothing matches. Otherwise, by default, one block per
+match (blank line between blocks): a header `Name [archetype] (score) conf C`, the summary (when present), and
+one line per 1-hop edge, directional relative to the entity. Strand leaves the matched entity out of each edge:
+an incoming edge has only `source` (`target` is `null`) and renders `<- relation: source`; an outgoing edge has only
+`target` (`source` is `null`) and renders `-> relation: target`. An endpoint that names the entity (by id or
+case-insensitive name) is treated the same way. Only an edge with both ends set and neither being the entity falls
+back to `source -[relation]-> target`:
+
+```
+Keychron K2 Pro [system] (0.90) conf 0.85
+  Wireless mechanical keyboard.
+  -> uses: Gateron switches (weight 2.00, conf 0.70)
+  <- owned_by: Nic
+
+Gateron switches
+```
+
+With `--compact`: one line per match, `Name [archetype] (score)`, e.g. `Keychron K2 Pro [system] (0.90)`
 (archetype and score are omitted when Strand does not provide them).
 
 `--json` `data` fields (built with `SpliceResult.persona()`; identical keys for every outcome):
 `intent` (`"read"`), `input_source` (`text`/`stdin`/`selection`/`clipboard`/`image-ocr`),
 `signal` (true when there is at least one match), `matched_entities`,
-`matches` (`[{"id", "name", "archetype", "score"}]`), `snippet`, `limit`, `probed`.
+`matches` (`[{"id", "name", "archetype", "score", "summary", "confidence", "edges"}]`, edges being
+`{"relation", "source", "target", "weight", "confidence"}`; missing values are `null`/`[]`; malformed edges are dropped),
+`snippet`, `limit`, `probed`, `compact`. The graph context is kept regardless of `--compact`.
 
 `--dry-run` makes no HTTP request: `text` is `[dry-run] would probe (limit=N): <snippet>`,
 `probed: false`, `signal: false`, `matches: []`.

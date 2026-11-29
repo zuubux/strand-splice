@@ -12,7 +12,7 @@ from strand_splice.core import capture
 from strand_splice.core.config import Config
 from strand_splice.core.contract import BaseSplice, SpliceContext, SpliceResult
 from strand_splice.core.strand_client import (
-    ProbeMatch, StrandClient, StrandError, StrandRequestError, StrandUnreachableError,
+    ProbeEdge, ProbeMatch, StrandClient, StrandError, StrandRequestError, StrandUnreachableError,
     StrandUpstreamError,
 )
 from strand_splice.splices._template.splice import Splice as TemplateSplice
@@ -90,7 +90,7 @@ def test_probe_matches_normalises_and_filters():
         ProbeMatch("abc", "", None, None),
         ProbeMatch(None, "b", None, None),
     ]
-    assert got[0].to_dict() == {"id": 1, "name": "M3", "archetype": "part", "score": 1.0}
+    assert got[0].to_dict() == {"id": 1, "name": "M3", "archetype": "part", "score": 1.0, "summary": None, "confidence": None, "edges": []}
     with pytest.raises(Exception):
         got[0].name = "x"  # frozen
 
@@ -264,3 +264,57 @@ def test_template_is_concise():
     import inspect
     from strand_splice.splices._template import splice as mod
     assert len(inspect.getsource(mod).splitlines()) <= 35
+
+
+# ---- probe graph context: summary, confidence, 1-hop edges ----
+def test_probe_matches_parse_summary_confidence_edges():
+    body = {"matches": [{
+        "id": 1, "name": "Keychron", "archetype": "system", "score": 0.9,
+        "summary": "  A keyboard.  ", "confidence": 0.8,
+        "edges": [
+            {"relation": "uses", "source": 1, "target": "Gateron", "weight": 2, "confidence": 0.7},
+            {"relation": "part_of", "source": "Switch", "target": 1},
+        ],
+    }]}
+    (m,) = _client(body).probe_matches("q")
+    assert m.summary == "A keyboard." and m.confidence == 0.8
+    assert m.edges == (
+        ProbeEdge("uses", 1, "Gateron", 2.0, 0.7),
+        ProbeEdge("part_of", "Switch", 1, None, None),
+    )
+    assert m.to_dict()["edges"][0] == {
+        "relation": "uses", "source": 1, "target": "Gateron", "weight": 2.0, "confidence": 0.7,
+    }
+
+
+def test_probe_matches_backward_compatible_defaults():
+    assert ProbeMatch(1, "a", None, None) == ProbeMatch(1, "a", None, None, None, None, ())
+    (m,) = _client({"matches": [{"id": 1, "name": "a"}]}).probe_matches("q")
+    assert (m.summary, m.confidence, m.edges) == (None, None, ())
+
+
+def test_probe_matches_malformed_edges_and_fields():
+    body = {"matches": [
+        {"name": "a", "summary": 5, "confidence": "high", "edges": "nope"},
+        {"name": "b", "summary": "   ", "confidence": True, "edges": [
+            "junk", None, 3, [], {}, {"relation": "x"},
+            {"relation": "x", "source": True, "target": ""},
+            {"relation": 5, "source": 1, "target": 2, "weight": "heavy", "confidence": True},
+            {"relation": "ok", "source": "s", "target": None},
+        ]},
+    ]}
+    a, b = _client(body).probe_matches("q")
+    assert (a.summary, a.confidence, a.edges) == (None, None, ())
+    assert b.summary is None and b.confidence is None
+    assert b.edges == (
+        ProbeEdge("", 1, 2, None, None),
+        ProbeEdge("ok", "s", None, None, None),
+    )
+
+
+
+def test_parse_edge_rejects_non_finite_numbers():
+    from strand_splice.core.strand_client import _parse_edge
+    edge = _parse_edge({"relation": "r", "source": 1, "target": 2,
+                        "weight": float("nan"), "confidence": float("inf")})
+    assert edge == ProbeEdge("r", 1, 2, None, None)

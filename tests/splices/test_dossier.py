@@ -83,7 +83,8 @@ def test_positive_match(env, capsys):
     assert env["probes"] == [{"query": "Keychron", "limit": 5}]
     assert "/v1/chat/completions" not in env["paths"]
     assert out["ok"] is True
-    assert out["text"] == "Keychron K2 Pro [system] (0.90)\nGateron switches"
+    assert out["text"] == "Keychron K2 Pro [system] (0.90)\n\nGateron switches"
+    assert out["compact"] is False
     assert out["title"] == "Strand: dossier"
     assert out["intent"] == "read"
     assert out["signal"] is True
@@ -91,7 +92,7 @@ def test_positive_match(env, capsys):
     assert out["limit"] == 5
     assert out["input_source"] == "text"
     assert out["matched_entities"] == 2
-    assert out["matches"][0] == {"id": 1, "name": "Keychron K2 Pro", "archetype": "system", "score": 0.9}
+    assert out["matches"][0] == {"id": 1, "name": "Keychron K2 Pro", "archetype": "system", "score": 0.9, "summary": None, "confidence": None, "edges": []}
     assert out["snippet"] == "Keychron"
 
 
@@ -178,3 +179,106 @@ def test_strand_unreachable_error(env, capsys):
     assert out["ok"] is False
     assert out["error_code"] == "strand_unreachable"
 
+
+
+RICH = [
+    {
+        "id": 1, "name": "Keychron K2 Pro", "archetype": "system", "score": 0.9,
+        "summary": "Wireless mechanical keyboard.", "confidence": 0.85,
+        "edges": [
+            {"relation": "uses", "source": 1, "target": "Gateron switches", "weight": 2, "confidence": 0.7},
+            {"relation": "owned_by", "source": "Nic", "target": 1},
+            {"relation": "bad"}, "junk",
+        ],
+    },
+    {"id": "e2", "name": "Gateron switches", "archetype": None, "score": None},
+]
+
+
+def test_full_output_shows_summary_and_directional_edges(env, capsys):
+    env["matches"] = RICH
+    code, out = json_run(["dossier", "--text", "Keychron"], capsys)
+    assert code == 0
+    assert out["text"] == (
+        "Keychron K2 Pro [system] (0.90) conf 0.85\n"
+        "  Wireless mechanical keyboard.\n"
+        "  -> uses: Gateron switches (weight 2.00, conf 0.70)\n"
+        "  <- owned_by: Nic\n"
+        "\n"
+        "Gateron switches"
+    )
+    assert out["compact"] is False
+
+
+def test_compact_output_is_one_line_per_entity(env, capsys):
+    env["matches"] = RICH
+    code, out = json_run(["dossier", "--text", "Keychron", "--compact"], capsys)
+    assert code == 0
+    assert out["text"] == "Keychron K2 Pro [system] (0.90)\nGateron switches"
+    assert out["compact"] is True
+    # Graph context is still preserved in --json data.
+    assert out["matches"][0]["summary"] == "Wireless mechanical keyboard."
+
+
+def test_json_preserves_graph_context(env, capsys):
+    env["matches"] = RICH
+    for flags in ([], ["--compact"]):
+        code, out = json_run(["dossier", "--text", "Keychron", *flags], capsys)
+        assert code == 0
+        m = out["matches"][0]
+        assert m["summary"] == "Wireless mechanical keyboard." and m["confidence"] == 0.85
+        assert m["edges"] == [
+            {"relation": "uses", "source": 1, "target": "Gateron switches", "weight": 2.0, "confidence": 0.7},
+            {"relation": "owned_by", "source": "Nic", "target": 1, "weight": None, "confidence": None},
+        ]
+        assert out["matches"][1]["edges"] == []
+
+
+def test_edge_by_name_and_unrelated_edge(env, capsys):
+    env["matches"] = [{
+        "id": 1, "name": "Alpha", "edges": [
+            {"relation": "knows", "source": "alpha", "target": "Beta"},
+            {"relation": "likes", "source": "Beta", "target": "Gamma"},
+            {"source": 1, "target": "Delta"},
+        ],
+    }]
+    code, out = json_run(["dossier", "--text", "a"], capsys)
+    assert code == 0
+    assert out["text"].splitlines() == [
+        "Alpha",
+        "  -> knows: Beta",
+        "  Beta -[likes]-> Gamma",
+        "  -> related to: Delta",
+    ]
+
+
+def test_dry_run_reports_compact(env, capsys):
+    code, out = json_run(["--dry-run", "dossier", "--text", "x", "--compact"], capsys)
+    assert code == 0 and out["compact"] is True
+
+
+def test_wire_format_edges_omit_the_matched_entity(env, capsys):
+    env["matches"] = [{
+        "id": 1, "name": "Alpha", "edges": [
+            {"relation": "owned_by", "source": "Nic", "target": None, "weight": 1},
+            {"relation": "uses", "source": None, "target": "Gateron", "confidence": 0.5},
+            {"relation": "in", "source": "Nic"},
+            {"relation": "has", "target": "Cap"},
+            {"relation": "knows", "source": "Beta", "target": "Gamma"},
+            {"relation": "by_id", "source": "Beta", "target": 1},
+            {"relation": "by_name", "source": "ALPHA", "target": "Delta"},
+        ],
+    }]
+    code, out = json_run(["dossier", "--text", "a"], capsys)
+    assert code == 0
+    assert out["text"].splitlines() == [
+        "Alpha",
+        "  <- owned_by: Nic (weight 1.00)",
+        "  -> uses: Gateron (conf 0.50)",
+        "  <- in: Nic",
+        "  -> has: Cap",
+        "  Beta -[knows]-> Gamma",
+        "  <- by_id: Beta",
+        "  -> by_name: Delta",
+    ]
+    assert out["matches"][0]["edges"][0]["target"] is None

@@ -110,7 +110,7 @@ an image, `tesseract stdin stdout quiet` OCRs it (10 s timeout); the result has
 "OCR text captured from a desktop screenshot".
 
 `--json` output carries Persona-ready data: the baseline `intent` (`"read"`), `input_source`, `signal`,
-`matched_entities`, `matches` (`[{"id", "name", "archetype", "score"}]`), `snippet`, plus `context` and `probed`.
+`matched_entities`, `matches` (`[{"id", "name", "archetype", "score", "summary", "confidence", "edges"}]`; each edge is `{"relation", "source", "target", "weight", "confidence"}`), `snippet`, plus `context` and `probed`.
 Captured text is sent to the model wrapped in `<untrusted_capture>...</untrusted_capture>` so clipboard/OCR
 content is treated as data, not instructions.
 
@@ -138,17 +138,21 @@ See `src/strand_splice/splices/react/README.md`.
 Looks up entities in Strand's memory that match the captured text. It only calls
 `POST /v1/memory/probe` (via `probe_matches()`): no LLM, no `/v1/chat/completions`,
 nothing written to memory. `intent` is `"read"`; the result is never `quiet`, since it is an
-explicit lookup. `text` is one line per match, `Name [archetype] (score)`
-(e.g. `Keychron K2 Pro [system] (0.90)`), or `No matching entities in memory.`
+explicit lookup. By default `text` shows each match (`Name [archetype] (score) conf C`) with its summary and
+directional 1-hop relationships (`-> relation: target` for outgoing edges, which carry only `target`;
+`<- relation: source` for incoming edges, which carry only `source`); `--compact` gives one line per
+match, `Name [archetype] (score)` (e.g. `Keychron K2 Pro [system] (0.90)`). No match: `No matching entities in memory.`
 
 ```sh
 splice dossier --text "Keychron"
 splice --json dossier --selection-or-clipboard --limit 10
+splice dossier --text "Keychron" --compact   # one line per entity
 splice dossier --text "Keychron" --dry-run   # no Strand call
 ```
 
 Accepts the standard input flags plus `--limit N` (1-20, default 5; otherwise `error_code`
-`invalid_argument`). `--json` carries the baseline Persona keys plus `limit` and `probed`.
+`invalid_argument`) and `--compact`. `--json` carries the baseline Persona keys plus `limit`, `probed` and
+`compact`; summary, confidence and edges are always kept in `matches`, even with `--compact`.
 See `src/strand_splice/splices/dossier/README.md`.
 
 ### Ephemeral distillation (`distill`) and `probe()`
@@ -161,7 +165,8 @@ header: `False` -> `false` (ephemeral, nothing distilled into `memory.db`),
 `StrandClient.probe(query, *, limit=5)` calls `POST /v1/memory/probe` with
 `{"query", "limit"}` and returns the decoded JSON dict (e.g. `{"matches": [...], "count": N}`).
 `StrandClient.probe_matches(query, *, limit=5)` wraps it and returns `list[ProbeMatch]` (frozen dataclass:
-`id`, `name`, `archetype`, `score`; `.to_dict()`), dropping malformed items in one place.
+`id`, `name`, `archetype`, `score` plus optional `summary`, `confidence` and 1-hop `edges` as `ProbeEdge`
+(`relation`, `source`, `target`, `weight`, `confidence`); `.to_dict()`), dropping malformed matches and edges in one place.
 `Config.api_key` is excluded from `repr()` so the bearer token never leaks into tracebacks.
 
 ## Writing a splice
