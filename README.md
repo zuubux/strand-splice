@@ -251,6 +251,25 @@ header: `False` -> `false` (ephemeral, nothing distilled into `memory.db`),
 All three are read-only and tolerant of malformed payloads.
 `Config.api_key` is excluded from `repr()` so the bearer token never leaks into tracebacks.
 
+## Orchestration (Persona consumer)
+
+`strand_splice.core` exports `SpliceOrchestrator`, `SpliceOutcome` and `TriageReport` for Python consumers (e.g. the future ORCH-2 Mission Control). Splices are discovered with
+`discover_splices()` and run in-process (no subprocesses); structured `SpliceResult.data` is chained, never prose.
+
+```python
+from strand_splice.core import SpliceOrchestrator
+
+orch = SpliceOrchestrator()                      # default context: load_config() + StrandClient
+one = orch.run("browse", ["--stats"])            # SpliceOutcome(name, ok, result, error, error_code, duration_ms)
+many = orch.gather([("p", "pulse", ()), ("r", "recall", ("--days", "3"))], max_workers=4)  # {key: SpliceOutcome}
+report = orch.triage_host(synthesize=True, days=7.0)
+print(report.to_dict())   # ok, anomalies, pulse, investigations, summary, llm_used
+```
+
+Bad flags or `--help` give `error_code` `invalid_argument`, an unknown splice `unknown_splice`; `CaptureError`/`StrandError` are captured into `ok=False`, and one failing `gather()` branch never affects the others.
+`triage_host()` runs `pulse`, then (for up to 5 failed units, exited containers or full disks) `dossier --text <t> --compact` and `recall --query <t> --days D --limit 3 --compact` in parallel;
+with `synthesize=True` it adds a declarative remediation summary via `complete(..., distill=False)`, so triage never writes to memory. Global flags such as `--dry-run` belong on the `SpliceContext`.
+
 ## Writing a splice
 
 Start from `src/strand_splice/splices/_template/`.

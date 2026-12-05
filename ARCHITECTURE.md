@@ -11,6 +11,7 @@ src/strand_splice/
     contract.py       BaseSplice ABC (`intent`), SpliceContext, SpliceResult (+ `SpliceResult.persona()`)
     host.py           host telemetry collectors (`COLLECTORS`, `anomalies_for`, `render`); the only `subprocess` user
     episodes.py       pure episode formatting (`format_time/date/compact`) shared by recall and brief
+    orchestrator.py   in-process multi-splice orchestration (`SpliceOrchestrator`, `SpliceOutcome`, `TriageReport`); discovers splices, never imports from `splices/*`, no `subprocess`
   splices/
     _template/        copy-paste starter (never loaded)
     react/            splice.py (run + quiet gate), prompt.py (prompt, NO_SIGNAL)
@@ -19,7 +20,7 @@ src/strand_splice/
     recall/           splice.py (zero-LLM episodic/timeline search via `list_episodes()`, no input capture)
     brief/            splice.py (orchestration), prompt.py (synthesis prompt; uses core/host.py and core/episodes.py, no cross-splice imports; no input capture)
     pulse/            splice.py (zero-LLM orchestration; probes and rendering come from core/host.py; no input capture)
-tests/                offline pytest suite (tests/splices/ per-splice)
+tests/                offline pytest suite (tests/splices/ per-splice, tests/test_orchestrator.py)
 ```
 
 ## Flow
@@ -202,6 +203,26 @@ makes no Strand call: `[dry-run] would collect host pulse (...)`, `signal=false`
 rendered summary is the text and `complete()` is never called. `data` comes from `SpliceResult.persona()` (`signal` when entities, episodes or host sections exist, `matches` are the entity dicts)
 with `extra` `days`, `episodes_limit`, `entities_limit`, `include_host`, `llm_used`, `compact`, `stats`, `recent_episodes`, `host`, `anomalies`. `--dry-run` makes no subprocess or Strand call:
 `[dry-run] would synthesize situational brief (...)`, `signal=false`, `matches=[]`. `splice.py` stays free of `subprocess`.
+
+## Orchestration layer
+
+`core/orchestrator.py` is the reusable Persona consumer (exported from `strand_splice.core`; the base for ORCH-2 Mission Control). It never
+hard-codes splices: `discover_splices()` (the CLI's discovery, imported lazily) finds them, so `core` has no import of `splices/*`, and splice isolation is unchanged.
+Nothing is spawned: splices run in-process.
+
+- `SpliceOrchestrator(ctx=None, *, splices=None).run(name, argv=(), *, ctx=None) -> SpliceOutcome`: builds a quiet `ArgumentParser`, calls the splice's `configure_parser()`, parses `argv`
+  (a bad flag or `--help` raises `SystemExit`/usage error, mapped to `error_code="invalid_argument"`; nothing is printed), fills the global flag attributes (`surface`, `json`, `dry_run`, `model`)
+  from the context and calls `splice.run(ns, ctx)`. `CaptureError`/`StrandError` (and any other exception, as `unexpected_error`) become a failed outcome; an unknown name is `unknown_splice`.
+  A splice returning `ok=False` yields `ok=False` with its `error_code`. Global flags such as `--dry-run` are therefore set on the `SpliceContext`, not in `argv`.
+- `SpliceOutcome(name, ok, result, error, error_code, duration_ms)` is frozen; `.data` is the `SpliceResult.data` dict (or `{}`); `.to_dict()` is JSON-ready.
+- `gather(calls, *, ctx=None, max_workers=4) -> dict[str, SpliceOutcome]` runs `(key, splice_name, argv)` specs via `ThreadPoolExecutor`; keys must be unique and results keep call order.
+  Each branch is isolated, so one failure never affects its siblings. A shared `StrandClient` is built lazily (thread-safe) when no context is given.
+- `triage_host(*, synthesize=False, days=7.0, ctx=None) -> TriageReport`: (1) run `pulse`; (2) collect unique targets from `services.failed`, `containers.exited` and `disk <path> N% used` anomalies;
+  (3) with targets (capped at 5), `gather` `dossier --text=<t> --compact` and `recall --query=<t> --days D --limit 3 --compact`; (4) with `synthesize=True`, anomalies and no `ctx.dry_run`, send the data
+  wrapped in `<triage_context>` (tags defanged, each block clipped) through `ctx.client.complete(..., distill=False)`. No anomalies: short-circuits with no further calls. A failed `pulse` gives `ok=False`.
+  `TriageReport.to_dict()`: `ok`, `anomalies`, `targets`, `pulse`, `investigations` (`{target: {"dossier", "recall"}}`), `summary`, `llm_used`.
+- Without a context, `load_config()` plus a lazily created `StrandClient` are used and closed (if the client has `close()`) on exit; a caller-supplied context is never closed.
+- Module-level `run()`, `gather()` and `triage_host()` wrap a fresh orchestrator.
 
 ## Black-box boundary
 

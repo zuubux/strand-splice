@@ -16,7 +16,7 @@ Check items off as they land. Every phase must keep `pytest` green, 100% offline
 - [x] **SPL-6 `brief` (Situational Synthesis)**: `intent = "read"`, ephemeral LLM (`distill=False`). Combines `browse`, `pulse`, and `recall` into a concise, declarative "status report" briefing.
 
 ## Phase 3: Persona Orchestration & Bridge Layer
-- [ ] **ORCH-1 Persona Consumer & Multi-Splice Chaining**: reference coordinator chaining `--json` outputs across `react`, `dossier`, `browse`, `pulse`, and `recall` deterministically without parsing prose.
+- [x] **ORCH-1 Persona Consumer & Multi-Splice Chaining**: `core/orchestrator.py` (`SpliceOrchestrator`, `SpliceOutcome`, `TriageReport`) runs discovered splices in-process (`run()`), fans them out in parallel with per-branch failure isolation (`gather()`), and ships a conditional `triage_host()` recipe (`pulse` -> `dossier` + `recall` per anomaly -> optional ephemeral `distill=False` synthesis) over structured `SpliceResult.data`, never prose.
 - [ ] **ORCH-2 Mission Control / Bridge Interface**: dedicated front-end / HUD surfacing live Strand Core health (`GET /health`, `GET /v1/memory/stats`), active splice inventory, and ambient desktop triggers. Owns desktop notifications/toasts (retired from the CLI splices), driven by `--json` output.
 
 ## Phase 4: Explicit Memory Write Splices (Deferred)

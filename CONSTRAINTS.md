@@ -50,6 +50,9 @@
 - Use `ctx.client.probe_matches()` rather than parsing raw probe dicts; use `ctx.client.list_entities()` / `graph_stats()` / `list_episodes()` rather than raw entity/stats dicts.
 - Splices that enumerate memory or host state instead of reading input (`browse`, `pulse`, `recall`, `brief`) pass `input_source="none"` to `SpliceResult.persona()` and do not call `capture()`.
 - Write splices (`intent = "write"`, `distill=True`) must never trigger implicitly on background/selection events and must include `"distilled": True` (or `False` on `--dry-run`) in `SpliceResult.data` (pass it via `SpliceResult.persona(..., extra={"distilled": ...})`).
+- Orchestrator (`core/orchestrator.py`): discovers splices only via `discover_splices()`; it and every `splices/*` module must never hard-code cross-splice imports. It runs splices in-process
+  (no `subprocess`, no `strand` imports, no `~/.config/strand/` reads) and every LLM call it makes (e.g. `triage_host(synthesize=True)`) must pass `distill=False` so automated triage never mutates `memory.db`.
+  It skips synthesis under `ctx.dry_run`, wraps untrusted splice output in `<triage_context>` (defanged), and converts every per-splice failure into `SpliceOutcome(ok=False)` with a stable `error_code`.
 - Doc-sync rule: any change to core contracts, CLI flags, or splices must update `README.md`, `ARCHITECTURE.md`, `CONSTRAINTS.md`, and the relevant splice `README.md` in the same pass.
 
 ## Tests
