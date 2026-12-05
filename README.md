@@ -8,7 +8,7 @@ Wayland selection or clipboard), asks Strand for a completion, and delivers the
 result on stdout (plain text, or structured `--json`). Desktop notifications belong to the higher-level Bridge/HUD consumer, not to the splices.
 
 Shipped splices: **`react`** (cross-reference highlighted text against Strand's
-memory) and **`dossier`** (zero-LLM lookup of matching entities in memory) and **`browse`** (zero-LLM enumeration of memory entities and graph stats) and **`pulse`** (zero-LLM host/workstation telemetry) and **`recall`** (zero-LLM episodic & timeline search). `_template` is a copy-paste starter for new ones.
+memory) and **`dossier`** (zero-LLM lookup of matching entities in memory) and **`browse`** (zero-LLM enumeration of memory entities and graph stats) and **`pulse`** (zero-LLM host/workstation telemetry) and **`recall`** (zero-LLM episodic & timeline search) and **`brief`** (ephemeral-LLM situational briefing over graph, episodes and host state). `_template` is a copy-paste starter for new ones.
 
 ## Install
 
@@ -212,12 +212,31 @@ Options: `--query TEXT` and `--entity NAME_OR_ID` (trimmed; blank rejected), `--
 (`input_source` is `"none"`; `snippet` is the active filter summary or `""`; `matches` are `{"id", "timestamp", "created_at", "session_id", "narrative", "entities": [{"id", "name", "archetype"}], "compacted"}`)
 plus `total`, `limit`, `offset`, `query`, `entity`, `days` and `compact`. See `src/strand_splice/splices/recall/README.md`.
 
+### `brief`
+
+Synthesises a 3-5 sentence situational status report from the memory graph (`graph_stats()`, `list_entities(sort="updated")`), recent episodes (`list_episodes(since_days=...)`)
+and, unless `--no-host`, the `pulse` collectors (with failed units, exited containers and disks >= 90% as anomalies). No input capture; `intent` is `"read"`; never `quiet`.
+The gathered state is sent inside `<situational_context>` tags with `distill=False`, so nothing is written to memory. `--no-llm` renders the same state as a deterministic
+multi-line summary without calling `/v1/chat/completions`.
+
+```sh
+splice brief                          # host + graph + last 7 days, synthesised
+splice brief --days 2 --episodes 10 --entities 12
+splice brief --no-llm --compact       # deterministic, zero-LLM
+splice brief --no-host                # skip local telemetry
+splice --json brief --dry-run         # no subprocess, no Strand call
+```
+
+Options: `--days FLOAT` (finite, > 0; default 7), `--episodes N` (1-20, default 5), `--entities N` (1-20, default 8), `--no-host`, `--no-llm`, `--compact`; invalid values fail with
+`error_code` `invalid_argument`. `--json` carries the baseline Persona keys (`input_source` is `"none"`; `matches` are the recent entity dicts; `signal` is true when any entities, episodes or host
+telemetry are present) plus `days`, `episodes_limit`, `entities_limit`, `include_host`, `llm_used`, `compact`, `stats`, `recent_episodes`, `host` and `anomalies`. See `src/strand_splice/splices/brief/README.md`.
+
 ### Ephemeral distillation (`distill`) and `probe()`
 
 `StrandClient.complete(..., distill=...)` maps to Strand's `X-Strand-Distill`
 header: `False` -> `false` (ephemeral, nothing distilled into `memory.db`),
 `True` -> `true`, `None` (default) -> header omitted so Strand's default applies.
-`react` always sends `distill=False`, so hotkey probes never pollute memory.
+`react` and `brief` always send `distill=False`, so hotkey probes and briefings never pollute memory.
 
 `StrandClient.probe(query, *, limit=5)` calls `POST /v1/memory/probe` with
 `{"query", "limit"}` and returns the decoded JSON dict (e.g. `{"matches": [...], "count": N}`).

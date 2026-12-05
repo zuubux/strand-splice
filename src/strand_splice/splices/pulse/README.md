@@ -57,6 +57,6 @@ an anomaly/match exists.
 ## Behaviour
 
 - Read-only and zero-LLM: never calls `/v1/chat/completions`; `--probe` is the only Strand call. Never `quiet`.
-- OS-specific probes live in `collectors.py` (`COLLECTORS` maps section -> function), so macOS/Windows collectors can be added without changing flags or JSON shape.
+- OS-specific probes live in `strand_splice/core/host.py` (`COLLECTORS` maps section -> function), so macOS/Windows collectors can be added without changing flags or JSON shape.
 
 Tests: `tests/splices/test_pulse.py` (offline; `subprocess.run`, `shutil.which` and HTTP mocked).

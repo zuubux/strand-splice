@@ -11,9 +11,9 @@ Check items off as they land. Every phase must keep `pytest` green, 100% offline
 - [x] **SPL-3 `browse` (Zero-LLM Graph Enumeration & Stats)**: paginated `GET /v1/memory/entities` listing (`--archetype`, `--min-confidence`, `--sort updated|confidence|name`, `--limit`, `--offset`) and `GET /v1/memory/stats` totals without input capture or LLM calls.
 
 ## Phase 2: Read-Only Workstation & Timeline Splices
-- [x] **SPL-4 `pulse` (Host & Workstation Telemetry)**: `intent = "read"`, zero-LLM (`input_source="none"`). Isolates OS-specific probes behind pluggable collectors (`collectors.py`) emitting an OS-agnostic JSON schema (`services`, `containers`, `resources`, `workspace`) with graceful `shutil.which` skipping, plus optional memory cross-referencing via `probe_matches()`.
+- [x] **SPL-4 `pulse` (Host & Workstation Telemetry)**: `intent = "read"`, zero-LLM (`input_source="none"`). Isolates OS-specific probes behind pluggable collectors (`core/host.py`) emitting an OS-agnostic JSON schema (`services`, `containers`, `resources`, `workspace`) with graceful `shutil.which` skipping, plus optional memory cross-referencing via `probe_matches()`.
 - [x] **SPL-5 `recall` (Episodic & Timeline Search)**: `intent = "read"`, zero-LLM. Queries recent episodic history and temporal trails so a Persona can reconstruct recent sessions and cold context without touching SQLite directly.
-- [ ] **SPL-6 `brief` (Situational Synthesis)**: `intent = "read"`, ephemeral LLM (`distill=False`). Combines `browse`, `pulse`, and `recall` into a concise, declarative "status report" briefing.
+- [x] **SPL-6 `brief` (Situational Synthesis)**: `intent = "read"`, ephemeral LLM (`distill=False`). Combines `browse`, `pulse`, and `recall` into a concise, declarative "status report" briefing.
 
 ## Phase 3: Persona Orchestration & Bridge Layer
 - [ ] **ORCH-1 Persona Consumer & Multi-Splice Chaining**: reference coordinator chaining `--json` outputs across `react`, `dossier`, `browse`, `pulse`, and `recall` deterministically without parsing prose.

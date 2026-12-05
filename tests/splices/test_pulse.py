@@ -10,7 +10,8 @@ import pytest
 from strand_splice import cli
 from strand_splice.core import surface
 from strand_splice.core.strand_client import StrandClient
-from strand_splice.splices.pulse import Splice, collectors
+from strand_splice.core import host as collectors
+from strand_splice.splices.pulse import Splice
 
 
 Usage = namedtuple("Usage", "total used free")

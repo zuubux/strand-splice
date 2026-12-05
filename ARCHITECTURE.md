@@ -9,13 +9,16 @@ src/strand_splice/
     capture.py        input readers returning `CaptureResult(text, source, mime_type)` (text, stdin, wl-paste primary/clipboard/`--selection-or-clipboard`; image-only offers via `--list-types` are OCRed with the `tesseract` CLI or rejected; `text/uri-list` pointing at a local image file is OCRed from the file); normalise + clamp
     surface.py        output adapter (stdout / JSON only)
     contract.py       BaseSplice ABC (`intent`), SpliceContext, SpliceResult (+ `SpliceResult.persona()`)
+    host.py           host telemetry collectors (`COLLECTORS`, `anomalies_for`, `render`); the only `subprocess` user
+    episodes.py       pure episode formatting (`format_time/date/compact`) shared by recall and brief
   splices/
     _template/        copy-paste starter (never loaded)
     react/            splice.py (run + quiet gate), prompt.py (prompt, NO_SIGNAL)
     dossier/          splice.py (zero-LLM probe lookup, `--limit`)
     browse/           splice.py (zero-LLM entity enumeration / `--stats`, no input capture)
     recall/           splice.py (zero-LLM episodic/timeline search via `list_episodes()`, no input capture)
-    pulse/            splice.py (zero-LLM orchestration/rendering), collectors.py (OS-specific probes; no input capture)
+    brief/            splice.py (orchestration), prompt.py (synthesis prompt; uses core/host.py and core/episodes.py, no cross-splice imports; no input capture)
+    pulse/            splice.py (zero-LLM orchestration; probes and rendering come from core/host.py; no input capture)
 tests/                offline pytest suite (tests/splices/ per-splice)
 ```
 
@@ -179,7 +182,7 @@ or with `--stats` `Entities: E, edges: D, episodes: P` plus `By archetype: ...`.
 
 #### The pulse splice
 
-`intent = "read"`, zero LLM, never `quiet`, `input_source="none"` (no `capture()`). `collectors.py` holds every OS-specific probe
+`intent = "read"`, zero LLM, never `quiet`, `input_source="none"` (no `capture()`). `core/host.py` holds every OS-specific probe and the shared `render()`
 (`COLLECTORS`: `resources`, `services`, `containers`, `workspace`), built on stdlib plus `shutil.which()`-gated CLIs
 (`systemctl --user --failed`, `podman`/`docker ps -a --format json`, `nvidia-smi`, `git status --porcelain=v1 -b`), each subprocess
 bounded by `timeout=3`. Disk entries are de-duplicated (same `st_dev` or identical total/used bytes as `/`, e.g. Btrfs/ZFS subvolumes) and failed unit names are `\xHH`-unescaped. Every collector returns a dict with `available`/`reason` and degrades instead of raising, so another OS
@@ -189,6 +192,16 @@ optionally (`--probe`) run `ctx.client.probe_matches()` for hostname, failed uni
 matches), and render a card (or one line per section with `--compact`). `data` comes from `SpliceResult.persona()` with `extra`
 `sections`, `compact`, `probed`, `resources`, `services`, `containers`, `workspace`, `anomalies`. `--dry-run` runs no subprocess and
 makes no Strand call: `[dry-run] would collect host pulse (...)`, `signal=false`, `matches=[]`.
+
+#### The brief splice
+
+`intent = "read"`, never `quiet`, `input_source="none"` (no `capture()`). `run()` validates `--days` (finite, > 0), `--episodes` and `--entities` (1-20) with
+`CaptureError(code="invalid_argument")`, then gathers `ctx.client.graph_stats()`, `list_entities(limit=entities, sort="updated")`, `list_episodes(since_days=days, limit=episodes)` and, unless
+`--no-host`, every `core.host.COLLECTORS` entry plus `anomalies_for()` (failed units, exited containers, disks >= 90%). Unless `--no-llm`, the rendered state is wrapped in
+`<situational_context>` (`prompt.py`, tags defanged) and sent via `complete(..., distill=False)` with a system prompt demanding a declarative 3-5 sentence status report; with `--no-llm` the
+rendered summary is the text and `complete()` is never called. `data` comes from `SpliceResult.persona()` (`signal` when entities, episodes or host sections exist, `matches` are the entity dicts)
+with `extra` `days`, `episodes_limit`, `entities_limit`, `include_host`, `llm_used`, `compact`, `stats`, `recent_episodes`, `host`, `anomalies`. `--dry-run` makes no subprocess or Strand call:
+`[dry-run] would synthesize situational brief (...)`, `signal=false`, `matches=[]`. `splice.py` stays free of `subprocess`.
 
 ## Black-box boundary
 

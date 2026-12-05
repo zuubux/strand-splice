@@ -1,4 +1,4 @@
-"""Host telemetry collectors for `pulse` (Linux today; other OSes plug in via `COLLECTORS`).
+"""Host telemetry collectors and renderer shared by `pulse` and `brief` (Linux today; other OSes plug in via `COLLECTORS`).
 
 Stdlib only, plus optional CLI tools found with `shutil.which()`. A missing tool, a non-zero
 exit, a timeout or malformed output yields an "unavailable" section, never an exception.
@@ -294,3 +294,91 @@ def entities_for(section: str, data: dict[str, Any]) -> list[str]:
         return [data["repo"]] if data.get("repo") else []
     return []
 
+
+LABELS = {
+    "resources": "Resources", "services": "Services",
+    "containers": "Containers", "workspace": "Workspace",
+}
+
+
+def _gib(n: int) -> str:
+    return f"{n / 1024 ** 3:.1f} GiB"
+
+
+def _resource_rows(d: dict[str, Any]) -> list[str]:
+    rows = [f"host {d['hostname'] or '?'} ({d['os']}), {d['cpu_count']} CPUs"]
+    mem = d.get("memory")
+    if mem:
+        rows.append(
+            f"RAM {_gib(mem['used_bytes'])}/{_gib(mem['total_bytes'])} ({mem['percent_used']:.0f}%)"
+        )
+    for disk in d.get("disks", []):
+        rows.append(
+            f"disk {disk['path']} {_gib(disk['used_bytes'])}/{_gib(disk['total_bytes'])} "
+            f"({disk['percent_used']:.0f}%)"
+        )
+    for gpu in d.get("gpus") or []:
+        rows.append(
+            f"GPU {gpu['name']} {gpu['utilization_percent']}% "
+            f"VRAM {gpu['memory_used_mb']}/{gpu['memory_total_mb']} MiB"
+        )
+    return rows
+
+
+def _service_rows(d: dict[str, Any]) -> list[str]:
+    return [f"failed {u['unit']} ({u['active']}/{u['sub']})" for u in d["failed"]] or ["no failed units"]
+
+
+def _container_lines(d: dict[str, Any]) -> list[str]:
+    rows = [f"{d['engine']}: {len(d['running'])} running, {len(d['exited'])} exited"]
+    rows += [f"running {c['name']} [{c['image']}]" for c in d["running"]]
+    rows += [f"exited {c['name']} [{c['image']}]" for c in d["exited"]]
+    return rows
+
+
+def _workspace_rows(d: dict[str, Any]) -> list[str]:
+    head = f"{d['repo']} @ {d['branch'] or '?'}"
+    if d["upstream"]:
+        head += f" -> {d['upstream']}"
+    if d["ahead"] or d["behind"]:
+        head += f" (ahead {d['ahead']}, behind {d['behind']})"
+    state = f"{d['changed']} changed, {d['untracked']} untracked" if d["dirty"] else "clean"
+    return [head, state]
+
+
+ROWS = {
+    "resources": _resource_rows, "services": _service_rows,
+    "containers": _container_lines, "workspace": _workspace_rows,
+}
+
+
+def render(
+    collected: dict[str, dict[str, Any]], anomalies: list[str], matches: list[Any], compact: bool
+) -> str:
+    """Multi-section card, or with `compact` one line per section."""
+    lines: list[str] = []
+    for section, data in collected.items():
+        label = LABELS[section]
+        if not data.get("available"):
+            lines.append(f"{label}: unavailable ({data.get('reason')})")
+        elif compact:
+            lines.append(f"{label}: " + "; ".join(ROWS[section](data)))
+        else:
+            lines.append(f"{label}:")
+            lines += [f"  {row}" for row in ROWS[section](data)]
+    if anomalies:
+        if compact:
+            lines.append("Anomalies: " + "; ".join(anomalies))
+        else:
+            lines += ["Anomalies:", *[f"  {a}" for a in anomalies]]
+    if matches:
+        if compact:
+            lines.append("Memory: " + ", ".join(m.name for m in matches))
+        else:
+            lines.append("Memory:")
+            for m in matches:
+                row = f"  {m.name}" + (f" [{m.archetype}]" if m.archetype else "")
+                if m.summary:
+                    row += f" — {' '.join(m.summary.split())}"
+                lines.append(row)
+    return "\n".join(lines)
