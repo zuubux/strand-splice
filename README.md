@@ -8,7 +8,7 @@ Wayland selection or clipboard), asks Strand for a completion, and delivers the
 result on stdout (plain text, or structured `--json`). Desktop notifications belong to the higher-level Bridge/HUD consumer, not to the splices.
 
 Shipped splices: **`react`** (cross-reference highlighted text against Strand's
-memory) and **`dossier`** (zero-LLM lookup of matching entities in memory) and **`browse`** (zero-LLM enumeration of memory entities and graph stats) and **`pulse`** (zero-LLM host/workstation telemetry). `_template` is a copy-paste starter for new ones.
+memory) and **`dossier`** (zero-LLM lookup of matching entities in memory) and **`browse`** (zero-LLM enumeration of memory entities and graph stats) and **`pulse`** (zero-LLM host/workstation telemetry) and **`recall`** (zero-LLM episodic & timeline search). `_template` is a copy-paste starter for new ones.
 
 ## Install
 
@@ -192,6 +192,26 @@ splice --json pulse --dry-run      # no subprocess, no Strand call
 `--json` carries the baseline Persona keys (`input_source` is `"none"`) plus `sections`, `compact`, `probed`, `resources`, `services`,
 `containers`, `workspace` and `anomalies`. See `src/strand_splice/splices/pulse/README.md`.
 
+### `recall`
+
+Searches Strand's episodic memory (the session timeline): no input capture (no clipboard/selection/text flags), no LLM, nothing written to
+memory. It only calls `GET /v1/memory/episodes` (via `list_episodes()`). `intent` is `"read"`; the result is never `quiet`. By default `text` is one block
+per episode: `[YYYY-MM-DD HH:MM] (session_id) Name [archetype], ...` followed by the indented narrative, plus a `Showing A-B of TOTAL` footer when more rows
+exist; `--compact` gives one `YYYY-MM-DD — narrative (Entity1, Entity2)` line per episode. No match: `No matching episodes in memory.`
+
+```sh
+splice recall                                   # 20 most recent episodes
+splice recall --days 7 --compact                # last week, one line each
+splice recall --query keyboard --entity Nic     # narrative keyword + linked entity (name, alias or ID)
+splice recall --limit 50 --offset 50
+splice --json recall --dry-run                  # no Strand call
+```
+
+Options: `--query TEXT` and `--entity NAME_OR_ID` (trimmed; blank rejected), `--days FLOAT` (finite, > 0; sent as `since_days`), `--limit N` (1-100, default 20),
+`--offset N` (>= 0, default 0) and `--compact`. Invalid values fail with `error_code` `invalid_argument`. `--json` carries the baseline Persona keys
+(`input_source` is `"none"`; `snippet` is the active filter summary or `""`; `matches` are `{"id", "timestamp", "created_at", "session_id", "narrative", "entities": [{"id", "name", "archetype"}], "compacted"}`)
+plus `total`, `limit`, `offset`, `query`, `entity`, `days` and `compact`. See `src/strand_splice/splices/recall/README.md`.
+
 ### Ephemeral distillation (`distill`) and `probe()`
 
 `StrandClient.complete(..., distill=...)` maps to Strand's `X-Strand-Distill`
@@ -207,7 +227,9 @@ header: `False` -> `false` (ephemeral, nothing distilled into `memory.db`),
 `StrandClient.list_entities(*, archetype=None, min_confidence=None, limit=20, offset=0, sort="updated")` calls
 `GET /v1/memory/entities` and returns an `EntityListing` (`entities: tuple[EntityRow, ...]`, `count`, `total`; `.to_dict()`).
 `StrandClient.graph_stats()` calls `GET /v1/memory/stats` and returns `GraphStats` (`entities`, `edges`, `episodes`, `by_archetype`).
-Both are read-only and tolerant of malformed payloads.
+`StrandClient.list_episodes(*, query=None, entity=None, since_days=None, limit=20, offset=0)` calls `GET /v1/memory/episodes` and returns an `EpisodeListing`
+(`episodes: tuple[EpisodeRow, ...]`, `count`, `total`; `.to_dict()`); `EpisodeRow` = `id`, `timestamp`, `created_at`, `session_id`, `narrative`, `entities: tuple[EpisodeEntity, ...]` (`id`, `name`, `archetype`), `compacted`.
+All three are read-only and tolerant of malformed payloads.
 `Config.api_key` is excluded from `repr()` so the bearer token never leaks into tracebacks.
 
 ## Writing a splice

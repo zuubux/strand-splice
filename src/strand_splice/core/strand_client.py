@@ -225,6 +225,99 @@ def _parse_entity(item: Any) -> EntityRow | None:
     )
 
 
+@dataclass(frozen=True)
+class EpisodeEntity:
+    """An entity linked to an episode."""
+
+    id: int | str | None
+    name: str
+    archetype: str | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"id": self.id, "name": self.name, "archetype": self.archetype}
+
+
+@dataclass(frozen=True)
+class EpisodeRow:
+    """One normalised episode from `GET /v1/memory/episodes`."""
+
+    id: int | str | None
+    timestamp: str | None = None
+    created_at: str | None = None
+    session_id: str | None = None
+    narrative: str = ""
+    entities: tuple[EpisodeEntity, ...] = ()
+    compacted: bool = False
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "id": self.id, "timestamp": self.timestamp, "created_at": self.created_at,
+            "session_id": self.session_id, "narrative": self.narrative,
+            "entities": [e.to_dict() for e in self.entities], "compacted": self.compacted,
+        }
+
+
+@dataclass(frozen=True)
+class EpisodeListing:
+    """A normalised page of episodes: `episodes`, `count` (rows returned), `total` (all matching)."""
+
+    episodes: tuple[EpisodeRow, ...] = ()
+    count: int = 0
+    total: int = 0
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "episodes": [e.to_dict() for e in self.episodes],
+            "count": self.count, "total": self.total,
+        }
+
+
+def _id(value: Any) -> int | str | None:
+    if isinstance(value, bool) or not isinstance(value, (int, str)):
+        return None
+    return value
+
+
+def _stamp(value: Any) -> str | None:
+    """A timestamp as text: non-blank strings and finite numbers; anything else gives None."""
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        number = _number(value)
+        return None if number is None else str(value)
+    return _text(value)
+
+
+def _parse_episode_entity(item: Any) -> EpisodeEntity | None:
+    if not isinstance(item, dict):
+        return None
+    name = item.get("name")
+    return EpisodeEntity(
+        id=_id(item.get("id")),
+        name=name.strip() if isinstance(name, str) else "",
+        archetype=_text(item.get("archetype")),
+    )
+
+
+def _parse_episode(item: Any) -> EpisodeRow | None:
+    """Normalise one raw episode; None if it is not an object."""
+    if not isinstance(item, dict):
+        return None
+    raw_entities = item.get("entities")
+    entities = tuple(
+        e for e in map(_parse_episode_entity, raw_entities if isinstance(raw_entities, list) else [])
+        if e is not None
+    )
+    narrative = item.get("narrative")
+    return EpisodeRow(
+        id=_id(item.get("id")),
+        timestamp=_stamp(item.get("timestamp")),
+        created_at=_stamp(item.get("created_at")),
+        session_id=_text(item.get("session_id")),
+        narrative=narrative.strip() if isinstance(narrative, str) else "",
+        entities=entities,
+        compacted=item.get("compacted") is True,
+    )
+
+
 def new_session_id() -> str:
     return f"splice-{uuid.uuid4().hex}"
 
@@ -397,6 +490,38 @@ class StrandClient:
         total = _count(data.get("total"))
         total = max(count, len(rows)) if total is None else total
         return EntityListing(entities=rows, count=count, total=total)
+
+    def list_episodes(
+        self,
+        *,
+        query: str | None = None,
+        entity: str | None = None,
+        since_days: float | None = None,
+        limit: int = 20,
+        offset: int = 0,
+    ) -> EpisodeListing:
+        """GET /v1/memory/episodes: read-only episodic/timeline search, no LLM call.
+
+        Query params: `limit`, `offset`, plus `query`, `entity` and `since_days` when given.
+        A missing/non-list `episodes` yields an empty page; non-object rows are dropped;
+        a missing/invalid `count` falls back to the rows kept and `total` to `count`."""
+        params: dict[str, Any] = {"limit": limit, "offset": offset}
+        if query is not None:
+            params["query"] = query
+        if entity is not None:
+            params["entity"] = entity
+        if since_days is not None:
+            params["since_days"] = since_days
+        data = self._get_object("/v1/memory/episodes", "episodes", params)
+        raw = data.get("episodes")
+        rows = tuple(
+            e for e in map(_parse_episode, raw if isinstance(raw, list) else []) if e is not None
+        )
+        count = _count(data.get("count"))
+        count = len(rows) if count is None else count
+        total = _count(data.get("total"))
+        total = max(count, len(rows)) if total is None else total
+        return EpisodeListing(episodes=rows, count=count, total=total)
 
     def graph_stats(self) -> GraphStats:
         """GET /v1/memory/stats: graph totals. Missing/invalid numbers become 0; malformed

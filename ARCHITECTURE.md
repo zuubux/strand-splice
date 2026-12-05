@@ -14,6 +14,7 @@ src/strand_splice/
     react/            splice.py (run + quiet gate), prompt.py (prompt, NO_SIGNAL)
     dossier/          splice.py (zero-LLM probe lookup, `--limit`)
     browse/           splice.py (zero-LLM entity enumeration / `--stats`, no input capture)
+    recall/           splice.py (zero-LLM episodic/timeline search via `list_episodes()`, no input capture)
     pulse/            splice.py (zero-LLM orchestration/rendering), collectors.py (OS-specific probes; no input capture)
 tests/                offline pytest suite (tests/splices/ per-splice)
 ```
@@ -63,6 +64,11 @@ tests/                offline pytest suite (tests/splices/ per-splice)
   `summary`, `confidence`, `origin`, `updated_at`, `edge_count` (`.to_dict()`). A non-list `entities` gives an empty page, non-object rows are
   dropped, wrongly typed fields become `None`/`""`/`0`, and a missing/invalid `count` falls back to the rows kept and `total` to `count`.
   `graph_stats` returns `GraphStats(entities, edges, episodes, by_archetype)`; invalid numbers become `0` and malformed `by_archetype` entries are dropped.
+- `list_episodes(*, query=None, entity=None, since_days=None, limit=20, offset=0)` -> `GET /v1/memory/episodes` (query params `limit`, `offset`, and
+  `query`/`entity`/`since_days` only when set). Same transport, headers (optional Bearer; never `X-Strand-Allow-Private`) and error mapping as `list_entities`.
+  Returns a frozen `EpisodeListing(episodes: tuple[EpisodeRow, ...], count, total)`; `EpisodeRow` = `id`, `timestamp`, `created_at`, `session_id`, `narrative`,
+  `entities: tuple[EpisodeEntity, ...]` (`id`, `name`, `archetype`), `compacted` (`.to_dict()`). A non-list `episodes` gives an empty page, non-object rows/entities are dropped,
+  wrongly typed fields become `None`/`""`/`()`/`False`, and a missing/invalid `count` falls back to the rows kept and `total` to `count`.
 - Error classes, each with a stable `code` (surfaced as `error_code` in `--json`): `StrandUnreachableError` (`strand_unreachable`; connect/timeout), `StrandUpstreamError` (`strand_upstream`; 5xx or malformed body), `StrandRequestError` (`strand_request`; 4xx, e.g. auth), base `StrandError` (`strand_error`). `CaptureError.code` defaults to `capture_error`; also `empty_input`, `image_no_ocr`, `image_too_large`, `capture_failed`.
 - `Config.api_key` (and the raw `splice` dict) are `repr=False`, so tokens never appear in `repr()`/tracebacks.
 - A `transport=` parameter allows injecting `httpx.MockTransport` in tests.
@@ -162,6 +168,15 @@ or with `--stats` `Entities: E, edges: D, episodes: P` plus `By archetype: ...`.
 `extra` `total`, `limit`, `offset`, `sort`, `archetype` (normalised lowercase), `min_confidence`, `stats_mode`, `stats`. `--dry-run` makes no request:
 `[dry-run] would list entities (...)` / `[dry-run] would fetch graph stats`, `signal=false`, `matches=[]`. Only core modules are used.
 
+#### The recall splice
+
+`intent = "read"`, zero LLM, never `quiet`, `input_source="none"` (no `capture()`). `run()` validates `--query`/`--entity` (non-blank), `--days` (finite, > 0),
+`--limit` (1-100) and `--offset` (>= 0) with `CaptureError(code="invalid_argument")`, then calls `ctx.client.list_episodes(...)` (`--days` -> `since_days`).
+`complete()` is never called and nothing is written. `text` is one `[YYYY-MM-DD HH:MM] (session)` block per episode with entity tags and indented narrative
+(+ `Showing A-B of TOTAL` when more remain), `--compact` gives `YYYY-MM-DD — narrative (Entities)` lines, or `No matching episodes in memory.` `data` comes from
+`SpliceResult.persona()` (`signal=bool(episodes)`, `matches` are the episode dicts, `snippet` is the filter summary or `""`) with `extra` `total`, `limit`, `offset`,
+`query`, `entity`, `days`, `compact`. `--dry-run` makes no Strand call: `[dry-run] would list episodes (...)`, `signal=false`, `matches=[]`.
+
 #### The pulse splice
 
 `intent = "read"`, zero LLM, never `quiet`, `input_source="none"` (no `capture()`). `collectors.py` holds every OS-specific probe
@@ -182,7 +197,7 @@ opens its database; the only interface is the HTTP API over the UDS (or TCP).
 
 ## Assumptions
 
-- Strand exposes `GET /health`, `GET /v1/memory/entities` (`entities`, `count`, `total`), `GET /v1/memory/stats` (`entities`, `edges`, `episodes`, `by_archetype`), `POST /v1/memory/probe` (JSON object with an
+- Strand exposes `GET /health`, `GET /v1/memory/entities` (`entities`, `count`, `total`), `GET /v1/memory/stats` (`entities`, `edges`, `episodes`, `by_archetype`), `GET /v1/memory/episodes` (`episodes`, `count`, `total`), `POST /v1/memory/probe` (JSON object with an
   `matches` list and `count`) and an OpenAI-compatible chat completions
   response (`choices[0].message.content`). The tests use mocked transports.
 - Strand's `X-Strand-Distill` header is a documented Strand feature; the splice
