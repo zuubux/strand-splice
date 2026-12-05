@@ -8,7 +8,7 @@ Wayland selection or clipboard), asks Strand for a completion, and delivers the
 result as a desktop notification or on stdout.
 
 Shipped splices: **`react`** (cross-reference highlighted text against Strand's
-memory) and **`dossier`** (zero-LLM lookup of matching entities in memory) and **`browse`** (zero-LLM enumeration of memory entities and graph stats). `_template` is a copy-paste starter for new ones.
+memory) and **`dossier`** (zero-LLM lookup of matching entities in memory) and **`browse`** (zero-LLM enumeration of memory entities and graph stats) and **`pulse`** (zero-LLM host/workstation telemetry). `_template` is a copy-paste starter for new ones.
 
 ## Install
 
@@ -181,6 +181,24 @@ Invalid values fail with `error_code` `invalid_argument`. `--json` carries the b
 the active filter summary or `""`; `matches` are `{"id", "name", "archetype", "summary", "confidence", "origin", "updated_at", "edge_count"}`)
 plus `total`, `limit`, `offset`, `sort`, `archetype`, `min_confidence`, `stats_mode` and `stats`
 (`{"entities", "edges", "episodes", "by_archetype"}` with `--stats`, else `null`). See `src/strand_splice/splices/browse/README.md`.
+
+### `pulse`
+
+Reports local host status: no input capture, no LLM, nothing written to memory. Sections: `resources` (hostname, CPUs, RAM from
+`/proc/meminfo`, disk, `nvidia-smi` GPU/VRAM), `services` (failed `systemctl --user` units), `containers` (`podman`/`docker ps -a`)
+and `workspace` (`git status` of the current directory). Tools are found with `shutil.which()`; missing tools, non-zero exits or
+malformed output mark a section `available: false`. Subprocesses use a 3 s timeout. `intent` is `"read"`; never `quiet`.
+
+```sh
+splice pulse                       # all sections
+splice pulse --services --git      # filter sections (--resources, --services, --containers, --git)
+splice pulse --compact             # one line per section
+splice pulse --probe               # cross-reference hostname, failed units, containers, repo with memory
+splice --json pulse --dry-run      # no subprocess, no Strand call
+```
+
+`--json` carries the baseline Persona keys (`input_source` is `"none"`) plus `sections`, `compact`, `probed`, `resources`, `services`,
+`containers`, `workspace` and `anomalies`. See `src/strand_splice/splices/pulse/README.md`.
 
 ### Ephemeral distillation (`distill`) and `probe()`
 

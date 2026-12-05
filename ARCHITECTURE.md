@@ -14,6 +14,7 @@ src/strand_splice/
     react/            splice.py (run + quiet gate), prompt.py (prompt, NO_SIGNAL)
     dossier/          splice.py (zero-LLM probe lookup, `--limit`)
     browse/           splice.py (zero-LLM entity enumeration / `--stats`, no input capture)
+    pulse/            splice.py (zero-LLM orchestration/rendering), collectors.py (OS-specific probes; no input capture)
 tests/                offline pytest suite (tests/splices/ per-splice)
 ```
 
@@ -171,6 +172,19 @@ or with `--stats` `Entities: E, edges: D, episodes: P` plus `By archetype: ...`.
 (`signal=bool(entities)`, or `stats.entities > 0` with `--stats`; `matches` are the entity dicts; `snippet` is the filter summary or `""`) with
 `extra` `total`, `limit`, `offset`, `sort`, `archetype` (normalised lowercase), `min_confidence`, `stats_mode`, `stats`. `--dry-run` makes no request:
 `[dry-run] would list entities (...)` / `[dry-run] would fetch graph stats`, `signal=false`, `matches=[]`. Only core modules are used.
+
+#### The pulse splice
+
+`intent = "read"`, zero LLM, never `quiet`, `input_source="none"` (no `capture()`). `collectors.py` holds every OS-specific probe
+(`COLLECTORS`: `resources`, `services`, `containers`, `workspace`), built on stdlib plus `shutil.which()`-gated CLIs
+(`systemctl --user --failed`, `podman`/`docker ps -a --format json`, `nvidia-smi`, `git status --porcelain=v1 -b`), each subprocess
+bounded by `timeout=3`. Every collector returns a dict with `available`/`reason` and degrades instead of raising, so another OS
+can swap in a collector without changing flags or the JSON shape. `splice.py` is orchestration only: pick sections (`--resources`,
+`--services`, `--containers`, `--git`; all when none), collect, derive `anomalies` (failed units, exited containers, disks >= 90%),
+optionally (`--probe`) run `ctx.client.probe_matches()` for hostname, failed units, containers and repo (max 10 names, de-duplicated
+matches), and render a card (or one line per section with `--compact`). `data` comes from `SpliceResult.persona()` with `extra`
+`sections`, `compact`, `probed`, `resources`, `services`, `containers`, `workspace`, `anomalies`. `--dry-run` runs no subprocess and
+makes no Strand call: `[dry-run] would collect host pulse (...)`, `signal=false`, `matches=[]`.
 
 ## Black-box boundary
 
