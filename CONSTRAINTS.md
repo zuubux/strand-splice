@@ -39,8 +39,8 @@
   (a `BaseSplice`). `_`-prefixed folders are never loaded.
 - Honour `ctx.dry_run` (no Strand calls). Obtain the client only via `ctx.client`.
 - Do not print directly; return a `SpliceResult` and let the CLI choose the surface.
-- Use `SpliceResult.quiet` (not direct control of surfaces) to suppress notifications;
-  tune a notification only via `SpliceResult` hints (`timeout_ms`, `transient`, `urgency`, `icon`).
+- Use `SpliceResult.quiet` (not direct control of surfaces) to suppress stdout prose; `--json` always prints.
+  `SpliceResult` carries no notification hints.
 - Use `capture(args, ctx.config.max_input_chars)` (returns `CaptureResult`; use `.text` / `.source`) so input is normalised and clamped (default 4000 chars).
 - Splices use `strand_splice.core` only: no direct `httpx`. The one exception for `subprocess` is `pulse/collectors.py` (bounded local CLI probes, `timeout=3`, found via `shutil.which`); `splice.py` itself stays free of `subprocess`.
 - Raise `CaptureError` / `StrandError` subclasses for expected failures; they carry a stable `code` emitted as `error_code` in `--json`.
@@ -64,13 +64,14 @@
   `None`. `"model"` is omitted from the payload when `None`.
 - API key precedence: `STRAND_API_KEY` > splice config `api_key` > `None`.
 
-## Notifications
+## Delivery (stdout only)
 
-- `notify-send` is called with `--app-name`, optional `--transient`, `--replace-id` (only when
-  `notify_replace_id` is explicitly set; omitted by default for KDE Plasma), `-t` (default 12000 ms), and optional `-u`/`-i`. Any failure
-  falls back to stdout.
-- Errors on a `notify` surface (without `--json`) also raise a critical 5 s toast.
-- Silent-by-default stays: the `react` no-signal toast is opt-in (`--no-signal-toast`), and uses `urgency="normal"` (never `low`, which Plasma filters).
+- Delivery is stdout (prose) or `--json`. `auto` and `stdout` are identical; `--surface notify` is accepted only
+  as a deprecated alias that warns on stderr and delivers to stdout.
+- Never invoke `notify-send` (or any desktop notifier) from `strand_splice`: no toasts for results or errors.
+  Desktop notifications belong to the future Bridge / Mission Control (HUD) consumer, which reads `--json`.
+- `SpliceResult.quiet` suppresses stdout prose only; `--json` always prints, so no-signal `react` runs stay composable.
+- Tests must never spawn the host's `notify-send` (`tests/conftest.py` enforces this for `subprocess.run`/`Popen`).
 
 ## Known limitations
 
@@ -80,7 +81,7 @@
 - Image OCR needs the optional `tesseract` CLI (called via stdlib `subprocess` only if `shutil.which("tesseract")` finds it, `timeout=10`); `--no-ocr`, a missing binary, a tesseract failure or empty output keeps the image error. No new Python dependencies.
 - A `text/uri-list` offer (no text or `image/*` type) whose first non-comment `file://` URI is an existing local image file (`.png`, `.jpg`, `.jpeg`, `.webp`, `.bmp`, `.tif`, `.tiff`) follows the same OCR policy via `tesseract <resolved absolute path> stdout quiet` (`timeout=10`, max 20 MiB, regular files only); only local `file://` paths are read (no remote URLs), using stdlib `urllib.parse`/`pathlib` only. Non-image or missing files fall through to the normal text read.
 - `--selection-or-clipboard` falls back to the clipboard only when the primary selection is empty/unavailable, not on an image error.
-- `react` notifications must stay strictly declarative: the prompt forbids questions and invitations to reply.
+- `react` output must stay strictly declarative: the prompt forbids questions and invitations to reply.
 - Shipped splices: `react`, `dossier`, `browse` and `pulse`; `_template` is the starter.
 - `pulse` is a zero-LLM, read-only host telemetry splice: never `complete()`, never `quiet`, never writes memory. Runtime stays `httpx` alone (no `psutil`); probes use stdlib plus optional CLIs via `shutil.which()` (`systemctl`, `podman`/`docker`, `nvidia-smi`, `git`), each bounded by `timeout=3`; missing tools, non-zero exits and malformed output degrade to `available: false`, never raise. OS-specific probes stay in `collectors.py` so new OS collectors do not change flags or JSON shape. It never reads `~/.config/strand/`. Its only Strand call is `probe_matches()` with `--probe` (not under `--dry-run`); `--dry-run` runs no subprocess at all.
 - `browse` is a zero-LLM, read-only enumeration: it only calls `list_entities()` / `graph_stats()` (`GET /v1/memory/entities`, `GET /v1/memory/stats`), never `complete()`, never sends `X-Strand-Allow-Private`, and is never `quiet`. Filtering, sorting and pagination are done by Strand via query parameters (client-side only validation). Invalid arguments raise `invalid_argument`.
@@ -97,8 +98,8 @@
 * Feature requests to Strand must be framed as generic memory-kernel capabilities (logged in Strand's `OBSERVATIONS.md`), never splice-specific endpoints or prompt hacks.
 
 #### Dependency & surface discipline
-* Core runtime dependency remains `httpx` alone. Prefer standard Linux/Wayland primitives (`wl-paste`, `notify-send`, `systemd`) when adequate; build custom components only when they meaningfully improve safety, speed, or UX.
-* Any heavier UI or media dependencies (e.g., QML/PySide6) must live under `[project.optional-dependencies]` with automatic fallback to `notify`/`stdout`.
+* Core runtime dependency remains `httpx` alone. Prefer standard Linux/Wayland primitives (`wl-paste`, `systemd`) when adequate; build custom components only when they meaningfully improve safety, speed, or UX.
+* Any heavier UI or media dependencies (e.g., QML/PySide6) must live under `[project.optional-dependencies]` with automatic fallback to `stdout`.
 
 #### Persona & composability rules
 * **Single-purpose & stateless:** Splices hold no local database or state; each splice performs one atomic operation so a higher-level Persona can compose them freely.

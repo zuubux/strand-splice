@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import os
 import platform
+import re
 import shutil
 import subprocess
 from typing import Any, Callable
@@ -20,6 +21,12 @@ TIMEOUT = 3  # seconds, per subprocess
 MEMINFO_PATH = "/proc/meminfo"
 DISK_WARN_PERCENT = 90.0
 CONTAINER_ENGINES = ("podman", "docker")
+_HEX_ESCAPE = re.compile(r"\\x([0-9a-fA-F]{2})")
+
+
+def unescape_unit(name: str) -> str:
+    """Decode `systemd-escape` `\\xHH` sequences (e.g. `\\x2d` -> `-`) in a unit name."""
+    return _HEX_ESCAPE.sub(lambda m: chr(int(m.group(1), 16)), name)
 
 
 def _run(argv: list[str]) -> str | None:
@@ -112,7 +119,12 @@ def collect_resources(cwd: str) -> dict[str, Any]:
         same_fs = True
     if cwd != "/" and not same_fs:
         workspace = _disk(cwd)
-        if workspace:
+        # Btrfs/ZFS subvolumes differ in st_dev but share one pool: identical (total, used).
+        shared = root and workspace and (
+            (workspace["total_bytes"], workspace["used_bytes"])
+            == (root["total_bytes"], root["used_bytes"])
+        )
+        if workspace and not shared:
             disks.append(workspace)
     return {
         "available": True,
@@ -139,7 +151,7 @@ def collect_services(cwd: str) -> dict[str, Any]:
         if len(parts) < 4:
             continue
         failed.append({
-            "unit": parts[0], "active": parts[2], "sub": parts[3],
+            "unit": unescape_unit(parts[0]), "active": parts[2], "sub": parts[3],
             "description": parts[4].strip() if len(parts) > 4 else "",
         })
     return {"available": True, "reason": None, "failed": failed}

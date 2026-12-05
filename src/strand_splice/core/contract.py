@@ -16,14 +16,9 @@ class SpliceResult:
     title: str = "Strand Splice"
     ok: bool = True
     data: dict[str, Any] = field(default_factory=dict)
-    # A splice may ask the CLI not to show a desktop notification (never affects
-    # --json / stdout delivery, which always print the result).
+    # A splice may ask the CLI to suppress stdout prose (never affects --json,
+    # which always prints the result).
     quiet: bool = False
-    # Optional notification hints (ignored by stdout / --json delivery).
-    timeout_ms: int | None = None  # None -> surface default (12000 ms)
-    transient: bool = True
-    urgency: str | None = None  # "low" | "normal" | "critical"
-    icon: str | None = "strand"
 
     @classmethod
     def persona(
@@ -42,7 +37,7 @@ class SpliceResult:
         `intent`, `input_source`, `signal` (bool), `matched_entities` (int),
         `matches` (list of dicts) and `snippet` (str), merged with splice-specific
         `extra` keys (which may not override the baseline). Other keyword
-        arguments (`title`, `quiet`, `urgency`, ...) pass to `SpliceResult`."""
+        arguments (`title`, `quiet`, ...) pass to `SpliceResult`."""
         match_dicts = [m.to_dict() if hasattr(m, "to_dict") else dict(m) for m in matches]
         data = {
             **(extra or {}),

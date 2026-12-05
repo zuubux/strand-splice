@@ -272,55 +272,24 @@ def test_probe_malformed_body():
         StrandClient(make_cfg(), transport=t).probe("q")
 
 
-# ---- notify-send flags ----
-def _capture_notify(monkeypatch):
-    monkeypatch.setenv("WAYLAND_DISPLAY", "wayland-0")
-    monkeypatch.setattr(surface.shutil, "which", lambda n: "/usr/bin/notify-send")
-    calls = []
-
-    def run(cmd, **kw):
-        calls.append(cmd)
-        return subprocess.CompletedProcess(cmd, 0)
-
-    monkeypatch.setattr(surface.subprocess, "run", run)
-    return calls
+# ---- stdout-only delivery ----
+def test_emit_always_stdout(capsys):
+    for surf in ("auto", "stdout", "notify"):
+        assert surface.emit(SpliceResult(text="b", title="T"), surf) == "stdout"
+        assert surface.resolve_surface(surf) == "stdout"
+    assert capsys.readouterr().out == "b\n" * 3
 
 
-def test_notify_defaults_flags(monkeypatch):
-    calls = _capture_notify(monkeypatch)
-    assert surface.emit(SpliceResult(text="b", title="T"), "notify") == "notify"
-    cmd = calls[0]
-    assert "--app-name=Strand Splice" in cmd and "--transient" in cmd
-    assert not any(a.startswith("--replace-id") for a in cmd)
-    assert cmd[cmd.index("-t") + 1] == "12000"
-    assert cmd[cmd.index("-i") + 1] == "strand"
-    assert "-u" not in cmd
-    assert cmd[-2:] == ["T", "b"]
+def test_surface_has_no_notify_plumbing():
+    for name in ("to_notify", "build_notify_command", "notify_available", "subprocess", "shutil"):
+        assert not hasattr(surface, name)
 
 
-def test_notify_custom_hints(monkeypatch):
-    calls = _capture_notify(monkeypatch)
-    r = SpliceResult(text="b", transient=False, urgency="critical", timeout_ms=5000, icon=None)
-    surface.emit(r, "notify", replace_id=42)
-    cmd = calls[0]
-    assert "--transient" not in cmd and "-i" not in cmd
-    assert "--replace-id=42" in cmd
-    assert cmd[cmd.index("-t") + 1] == "5000"
-    assert cmd[cmd.index("-u") + 1] == "critical"
-
-
-def test_notify_rejected_flag_falls_back(monkeypatch, capsys):
-    monkeypatch.setenv("WAYLAND_DISPLAY", "wayland-0")
-    monkeypatch.setattr(surface.shutil, "which", lambda n: "/x")
-    monkeypatch.setattr(surface.subprocess, "run",
-                        lambda cmd, **kw: subprocess.CompletedProcess(cmd, 1))
-    assert surface.emit(SpliceResult(text="body"), "notify") == "stdout"
-    assert "body" in capsys.readouterr().out
-
-
-def test_spliceresult_hint_defaults():
+def test_spliceresult_has_no_notification_hints():
     r = SpliceResult(text="x")
-    assert (r.timeout_ms, r.transient, r.urgency, r.icon) == (None, True, None, "strand")
+    for name in ("timeout_ms", "transient", "urgency", "icon"):
+        assert not hasattr(r, name)
+    assert r.quiet is False
 
 
 # ---- capture guardrails / config ----
@@ -336,14 +305,10 @@ def test_capture_default_max_chars():
     assert len(out) == 4000
 
 
-def test_config_max_input_chars_and_replace_id(fake_home):
+def test_config_max_input_chars(fake_home):
     assert cfgmod.load_config({}).max_input_chars == 4000
-    assert cfgmod.load_config({}).notify_replace_id is None
-    _write(fake_home / ".config" / "strand-splice" / "config.json",
-           {"max_input_chars": 100, "notify_replace_id": 7})
-    c = cfgmod.load_config({})
-    assert c.max_input_chars == 100 and c.notify_replace_id == 7
-    _write(fake_home / ".config" / "strand-splice" / "config.json",
-           {"max_input_chars": "big", "notify_replace_id": -1})
-    c = cfgmod.load_config({})
-    assert c.max_input_chars == 4000 and c.notify_replace_id is None
+    assert not hasattr(cfgmod.load_config({}), "notify_replace_id")
+    _write(fake_home / ".config" / "strand-splice" / "config.json", {"max_input_chars": 100})
+    assert cfgmod.load_config({}).max_input_chars == 100
+    _write(fake_home / ".config" / "strand-splice" / "config.json", {"max_input_chars": "big"})
+    assert cfgmod.load_config({}).max_input_chars == 4000

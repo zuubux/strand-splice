@@ -8,12 +8,10 @@ from typing import Any
 from strand_splice.core.capture import add_input_arguments, capture
 from strand_splice.core.contract import BaseSplice, SpliceContext, SpliceResult
 from strand_splice.core.strand_client import ProbeMatch
-from strand_splice.core.surface import resolve_surface
 
 from .prompt import NO_SIGNAL, SYSTEM_PROMPT, build_messages, is_no_signal
 
 TITLE = "Strand: connection"
-TOAST_TEXT = "No connection in memory"
 _INPUT_FLAGS = ("text", "stdin", "primary", "clipboard", "selection_or_clipboard")
 OCR_CONTEXT = "OCR text captured from a desktop screenshot"
 
@@ -32,16 +30,10 @@ class Splice(BaseSplice):
         parser.add_argument(
             "--quiet-if-irrelevant", dest="quiet_if_irrelevant",
             action=argparse.BooleanOptionalAction, default=None,
-            help=f"Suppress the notification when Strand answers {NO_SIGNAL} "
-                 "(default: on when output goes to a notification)",
+            help=f"Suppress stdout prose when Strand answers {NO_SIGNAL} "
+                 "(default: off; --json always prints)",
         )
 
-        parser.add_argument(
-            "--no-signal-toast", dest="no_signal_toast",
-            action="store_true", default=None,
-            help=f"On a notification surface, show a brief normal-urgency toast instead of staying "
-                 f"silent on {NO_SIGNAL} (config: react.no_signal_toast; default: off)",
-        )
         parser.add_argument(
             "--no-probe", dest="no_probe", action="store_true",
             help="Skip the pre-flight POST /v1/memory/probe gate and always ask for a completion",
@@ -72,24 +64,12 @@ class Splice(BaseSplice):
                 f"[dry-run] would ask Strand to cross-reference: {snippet}", False, [], False
             )
 
-        quiet_opt = args.quiet_if_irrelevant
-        if quiet_opt is None:
-            quiet_opt = resolve_surface(ctx.surface, ctx.json_output) == "notify"
-
-        toast_opt = args.no_signal_toast
-        if toast_opt is None:
-            react_cfg = ctx.config.splice.get("react")
-            toast_opt = isinstance(react_cfg, dict) and react_cfg.get("no_signal_toast") is True
-        toast = bool(toast_opt) and resolve_surface(ctx.surface, ctx.json_output) == "notify"
+        # Opt-in: suppress stdout prose on no-signal. --json always prints (the CLI
+        # only honours `quiet` for prose output).
+        quiet_opt = bool(args.quiet_if_irrelevant)
 
         def no_signal(matches: list[ProbeMatch], probed: bool) -> SpliceResult:
-            quiet = bool(quiet_opt)
-            if quiet and toast:
-                return result(
-                    TOAST_TEXT, False, matches, probed, quiet=False,
-                    transient=True, urgency="normal", timeout_ms=1200,
-                )
-            return result(NO_SIGNAL, False, matches, probed, quiet=quiet)
+            return result(NO_SIGNAL, False, matches, probed, quiet=quiet_opt)
 
         matches: list[ProbeMatch] = []
         probed = not args.no_probe

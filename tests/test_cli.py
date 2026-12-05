@@ -184,44 +184,54 @@ def test_complete_without_model_omits_model_field(monkeypatch, capsys):
     assert bodies[1]["model"] == "m"
 
 
-def _fake_notify(monkeypatch):
-    from strand_splice.core import surface
+def test_error_goes_to_stderr_only_no_desktop_toast(monkeypatch, capsys):
+    def no_spawn(*a, **k):
+        raise AssertionError("no subprocess may be spawned for errors")
 
-    monkeypatch.setenv("WAYLAND_DISPLAY", "wayland-0")
-    monkeypatch.setattr(surface.shutil, "which", lambda n: "/usr/bin/notify-send")
-    calls = []
-    monkeypatch.setattr(surface.subprocess, "run",
-                        lambda cmd, **kw: calls.append(cmd) or subprocess.CompletedProcess(cmd, 0))
-    return calls
-
-
-def test_error_toast_on_notify_surface(monkeypatch, capsys):
-    calls = _fake_notify(monkeypatch)
-    rc = cli.main(["--surface", "notify", "fail"], splices={"fail": Failing()})
-    assert rc == 1
-    assert "daemon down" in capsys.readouterr().err
-    assert len(calls) == 1
-    cmd = calls[0]
-    assert "Strand Splice: error" in cmd and "critical" in cmd
-    assert cmd[cmd.index("-t") + 1] == "5000" and "--transient" in cmd
-    assert not any(a.startswith("--replace-id") for a in cmd)
-    assert cmd[-1].startswith("Strand error: daemon down")
+    monkeypatch.setattr(subprocess, "run", no_spawn)
+    monkeypatch.setattr(subprocess, "Popen", no_spawn)
+    assert cli.main(["fail"], splices={"fail": Failing()}) == 1
+    cap = capsys.readouterr()
+    assert "Strand error: daemon down" in cap.err and cap.out == ""
 
 
-def test_error_toast_on_capture_error(monkeypatch, capsys):
+def test_capture_error_goes_to_stderr(capsys):
     from strand_splice.core.capture import CaptureError
 
     class Bad(Failing):
         def run(self, args, ctx):
             raise CaptureError("nothing selected")
 
-    calls = _fake_notify(monkeypatch)
-    assert cli.main(["--surface", "notify", "fail"], splices={"fail": Bad()}) == 1
-    assert "Input error: nothing selected" in calls[0][-1]
+    assert cli.main(["fail"], splices={"fail": Bad()}) == 1
+    assert "Input error: nothing selected" in capsys.readouterr().err
 
 
-def test_no_error_toast_for_stdout_or_json(monkeypatch, capsys):
-    calls = _fake_notify(monkeypatch)
-    assert cli.main(["--surface", "stdout", "fail"], splices={"fail": Failing()}) == 1
-    assert cli.main(["--surface", "notify", "--json", "fail"], splices={"fail": Failing()}) == 1
-    assert calls == []
+def test_json_error_still_prints_json(capsys):
+    assert cli.main(["--json", "fail"], splices={"fail": Failing()}) == 1
+    cap = capsys.readouterr()
+    payload = json.loads(cap.out)
+    assert payload["ok"] is False and payload["error_code"] == "strand_unreachable"
+
+
+def test_surface_notify_is_deprecated_alias_for_stdout(capsys):
+    assert cli.main(["--surface", "notify", "--json", "echo"], splices={"echo": Echo()}) == 0
+    cap = capsys.readouterr()
+    assert json.loads(cap.out)["surface"] == "stdout"
+    assert "deprecated" in cap.err
+
+
+def test_auto_surface_prints_to_stdout_without_tty(monkeypatch, capsys):
+    monkeypatch.setattr(sys.stdout, "isatty", lambda: False, raising=False)
+    assert cli.main(["echo", "--text", "yo"], splices={"echo": Echo()}) == 0
+    assert capsys.readouterr().out == "yo|dry=False\n"
+
+
+def test_quiet_suppresses_prose_but_not_json(capsys):
+    class Quiet(Echo):
+        def run(self, args, ctx):
+            return SpliceResult(text="hush", quiet=True, data={"k": 1})
+
+    assert cli.main(["echo"], splices={"echo": Quiet()}) == 0
+    assert capsys.readouterr().out == ""
+    assert cli.main(["--json", "echo"], splices={"echo": Quiet()}) == 0
+    assert json.loads(capsys.readouterr().out)["text"] == "hush"

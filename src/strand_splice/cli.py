@@ -15,7 +15,7 @@ from .core.capture import CaptureError
 from .core.config import load_config
 from .core.contract import BaseSplice, SpliceContext, SpliceResult
 from .core.strand_client import StrandClient, StrandError
-from .core.surface import emit, resolve_surface, to_notify
+from .core.surface import emit
 
 
 def discover_splices(package: ModuleType | str = "strand_splice.splices") -> dict[str, BaseSplice]:
@@ -44,8 +44,9 @@ def _add_global_flags(parser: argparse.ArgumentParser, *, trailing: bool) -> Non
     def d(value):
         return argparse.SUPPRESS if trailing else value
 
-    parser.add_argument("--surface", choices=["auto", "notify", "stdout"], default=d("auto"),
-                        help="Where to deliver output (default: auto)")
+    parser.add_argument("--surface", choices=["auto", "stdout", "notify"], default=d("auto"),
+                        help="Where to deliver output: auto and stdout both print to stdout "
+                             "(default: auto); 'notify' is deprecated and behaves like stdout")
     parser.add_argument("--json", action="store_true", default=d(False), help="Emit JSON on stdout")
     parser.add_argument("--dry-run", action="store_true", default=d(False),
                         help="Do not call Strand; show what would happen")
@@ -78,6 +79,11 @@ def main(argv: Sequence[str] | None = None, splices: dict[str, BaseSplice] | Non
             print("\n(no splices installed yet; add one under src/strand_splice/splices/)")
         return 0
 
+    if args.surface == "notify":
+        print("splice: --surface notify is deprecated (desktop notifications belong to "
+              "the Bridge/HUD); delivering to stdout", file=sys.stderr)
+        args.surface = "stdout"
+
     config = load_config()
     if args.model:
         config = dataclasses.replace(config, model=args.model)
@@ -102,19 +108,12 @@ def main(argv: Sequence[str] | None = None, splices: dict[str, BaseSplice] | Non
         return 130
     if not result.ok:
         print(result.text, file=sys.stderr)
-        if not args.json and resolve_surface(args.surface, args.json) == "notify":
-            # Desktop shortcut (no TTY): errors would otherwise be invisible.
-            to_notify(
-                SpliceResult(text=result.text, title="Strand Splice: error",
-                             urgency="critical", timeout_ms=5000),
-                config.notify_replace_id,
-            )
         if args.json:
-            emit(result, "stdout", True, config.notify_replace_id)
+            emit(result, "stdout", True)
         return 1
-    if result.quiet and resolve_surface(args.surface, args.json) == "notify":
-        return 0  # splice asked for no notification; stdout/--json still print
-    emit(result, args.surface, args.json, config.notify_replace_id)
+    if result.quiet and not args.json:
+        return 0  # splice asked for no prose output; --json still prints
+    emit(result, args.surface, args.json)
     return 0
 
 

@@ -75,7 +75,7 @@ With `--compact`: one line per match, `Name [archetype] (score)`, e.g. `Keychron
 ## Behaviour
 
 - Read-only and ephemeral: never calls `/v1/chat/completions` and never writes to memory.
-- Explicit on-demand lookup, so the result is not `quiet`: a notification is shown even with no match.
+- Explicit on-demand lookup, so the result is not `quiet`: output is printed even with no match.
 - Errors (`empty_input`, `invalid_argument`, `strand_unreachable`, ...) exit 1; `--json` adds `error_code`.
 - Input is whitespace-normalised and clamped to `max_input_chars` (default 4000).
 

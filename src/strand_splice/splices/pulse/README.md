@@ -16,8 +16,8 @@ splice --json pulse --dry-run      # no subprocess, no Strand call
 
 | Flag | Meaning |
 |------|---------|
-| `--resources` | Hostname, CPU count, RAM (`/proc/meminfo`), disk usage of `/` (and the working directory if on another filesystem), GPU/VRAM via `nvidia-smi` |
-| `--services` | Failed systemd user units (`systemctl --user --failed --no-legend --plain`) |
+| `--resources` | Hostname, CPU count, RAM (`/proc/meminfo`), disk usage of `/` (and the working directory if it is on another filesystem; a second entry with the same `st_dev`, or the same total/used bytes as `/` such as Btrfs/ZFS subvolumes, is dropped), GPU/VRAM via `nvidia-smi` |
+| `--services` | Failed systemd user units (`systemctl --user --failed --no-legend --plain`); `systemd-escape` `\xHH` escapes in unit names (`\x2d`) are decoded (`-`) everywhere, including anomalies and `--probe` queries |
 | `--containers` | Running/exited containers (`podman ps -a --format json`, else `docker ps -a --format json`) |
 | `--git` | `git status --porcelain=v1 -b` in the current directory (section key `workspace`) |
 | `--compact` | One line per section |

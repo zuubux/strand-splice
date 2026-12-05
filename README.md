@@ -5,7 +5,7 @@ Strand daemon. strand-splice is a pure black-box consumer of Strand's UNIX socke
 API: it never imports Strand code and never reads Strand's config files or
 database. Each splice captures some input (text, stdin, the
 Wayland selection or clipboard), asks Strand for a completion, and delivers the
-result as a desktop notification or on stdout.
+result on stdout (plain text, or structured `--json`). Desktop notifications belong to the higher-level Bridge/HUD consumer, not to the splices.
 
 Shipped splices: **`react`** (cross-reference highlighted text against Strand's
 memory) and **`dossier`** (zero-LLM lookup of matching entities in memory) and **`browse`** (zero-LLM enumeration of memory entities and graph stats) and **`pulse`** (zero-LLM host/workstation telemetry). `_template` is a copy-paste starter for new ones.
@@ -23,7 +23,7 @@ Requires Python >= 3.11. The only runtime dependency is `httpx`.
 Optional system tools: `wl-paste` (wl-clipboard) for `--primary` / `--selection` / `--clipboard`
 (it first runs `wl-paste --list-types`; an image-only clipboard/selection is rejected with
 "Clipboard contains an image, not text" rather than reading stale text),
-`notify-send` (libnotify) for the `notify` surface, `tesseract` (CLI, optional) to OCR image-only
+`tesseract` (CLI, optional) to OCR image-only
 clipboards/selections (used only when `shutil.which("tesseract")` finds it; pass `--no-ocr` to disable).
 Without `tesseract` (or if OCR yields no text) an image clipboard still fails with
 "Clipboard contains an image, not text". File-manager/Spectacle-style copies that offer only
@@ -33,7 +33,7 @@ are OCRed the same way (`tesseract <resolved-absolute-path> stdout quiet`). Imag
 ## Usage
 
 ```
-splice [--surface {auto,notify,stdout}] [--json] [--dry-run] [--model NAME] SPLICE [splice options]
+splice [--surface {auto,stdout}] [--json] [--dry-run] [--model NAME] SPLICE [splice options]
 ```
 
 Global flags may be placed before **or** after the splice name, e.g.
@@ -45,7 +45,7 @@ Global flags may be placed before **or** after the splice name, e.g.
 
 | Flag | Meaning |
 |------|---------|
-| `--surface` | `auto` (default): stdout on a TTY, otherwise notification with stdout fallback. `notify`: notification, falling back to stdout if unavailable. `stdout`: always print. |
+| `--surface` | `auto` (default) and `stdout` both print to stdout. `notify` is still accepted for backwards compatibility but is deprecated: it prints a warning to stderr and delivers to stdout. |
 | `--json` | Print `{"ok", "title", "text", ...}` as JSON on stdout (implies stdout). On `CaptureError`/`StrandError` it prints `{"ok": false, "title", "text", "error_code"}`; codes: `empty_input`, `image_no_ocr`, `image_too_large`, `capture_failed`, `capture_error`, `strand_unreachable`, `strand_upstream`, `strand_request`, `strand_error`. |
 | `--dry-run` | Passed to splices via the context: do not call Strand. |
 | `--model` | Model for this run; overrides any Splice-configured model. If no model is set anywhere, `"model"` is omitted and Strand uses its own `model_default`. |
@@ -62,24 +62,20 @@ Exit codes: `0` success, `1` input or Strand error (message on stderr), `2` usag
 | `STRAND_API_KEY`, else `api_key` in `~/.config/strand-splice/config.json` | Optional bearer token (usually unnecessary over the UDS, which relies on POSIX 0600 permissions) |
 | `--model NAME` | Default model for one run (highest priority) |
 | `STRAND_SPLICE_MODEL` | Default model (overridden only by `--model`) |
-| `~/.config/strand-splice/config.json` | Splice's own settings (`model`, `api_key`, `timeout` seconds, `max_input_chars` (default 4000), `notify_replace_id` (optional, default unset), plus per-splice keys such as `"react": {"no_signal_toast": true}`) |
+| `~/.config/strand-splice/config.json` | Splice's own settings (`model`, `api_key`, `timeout` seconds, `max_input_chars` (default 4000),) |
 
 Model precedence: `--model` > `STRAND_SPLICE_MODEL` > `model` in the splice
 config > none. `"model"` is only included in `/v1/chat/completions` requests when
 explicitly overridden this way; otherwise it is omitted and Strand falls back to
 its configured `model_default`. strand-splice never reads `~/.config/strand/`.
 
-## Notifications (KDE Plasma)
+## Delivery
 
-The `notify` surface runs `notify-send --app-name="Strand Splice" [--transient] [--replace-id=<id>] -t <ms> [-u <urgency>] [-i <icon>]`.
-Defaults: transient, no replace id (KDE Plasma can drop toasts that reuse one; set `notify_replace_id` in the
-config to opt in so new toasts replace the previous one), 12000 ms timeout, icon `strand`. A splice tunes these through the
-`SpliceResult` fields `timeout_ms`, `transient`, `urgency` (`low`/`normal`/`critical`) and `icon`.
-If `notify-send` is missing or fails (e.g. rejects a flag), output falls back to stdout.
-
-When a `CaptureError`/`StrandError` occurs on the `notify` surface (e.g. a Plasma
-shortcut without a TTY, no `--json`), a critical 5 s "Strand Splice: error" toast is shown
-in addition to stderr output and exit code 1.
+Results go to stdout: plain `text`, or one JSON object with `--json` (the contract is unchanged:
+`ok`, `title`, `text` plus the splice's `data` keys; errors add `error_code`). `strand-splice` never
+invokes `notify-send` and shows no desktop toasts, including on errors (stderr + exit code 1, or the JSON
+error payload). Desktop notifications are not a splice concern: they belong to the future Bridge / Mission Control (HUD) consumer, which reads `--json`.
+A splice may set `SpliceResult.quiet` to suppress stdout *prose*; `--json` always prints.
 
 ## Splices
 
@@ -91,7 +87,7 @@ memory using two-stage retrieval. Stage 1 calls `POST /v1/memory/probe`; if no
 matches come back, it returns `[NO_SIGNAL]` immediately without any LLM call. Stage 2
 (only on a match) asks `/v1/chat/completions` for a declarative 1-3 sentence connection (never a
 question or an invitation to reply). A
-non-tie is `[NO_SIGNAL]` and the notification is suppressed.
+non-tie is `[NO_SIGNAL]`; with `--quiet-if-irrelevant` the prose output is suppressed.
 
 ```sh
 splice react --selection            # or --clipboard / --text "..." / --stdin
@@ -114,14 +110,9 @@ an image, `tesseract stdin stdout quiet` OCRs it (10 s timeout); the result has
 Captured text is sent to the model wrapped in `<untrusted_capture>...</untrusted_capture>` so clipboard/OCR
 content is treated as data, not instructions.
 
-`--quiet-if-irrelevant` / `--no-quiet-if-irrelevant` (default: on when the
-surface resolves to a notification). `--no-probe` bypasses the pre-flight probe.
-`--json` and stdout always print the
-result, including `[NO_SIGNAL]`.
-
-`--no-signal-toast` (or `"react": {"no_signal_toast": true}` in the config) shows a
-brief (1.2 s) transient normal-urgency "No connection in memory" toast on the notify
-surface when nothing connects, so you know the hotkey fired. Default: silent.
+`--quiet-if-irrelevant` / `--no-quiet-if-irrelevant` (default: off; when on, stdout
+prose is suppressed on no signal, while `--json` always prints). `--no-probe` bypasses the pre-flight probe.
+`--json` always prints the result, including `[NO_SIGNAL]`.
 
 Captured input is normalised (trailing whitespace stripped, blank-line runs
 collapsed) and clamped to `max_input_chars` (default 4000) so an accidental
@@ -130,7 +121,8 @@ full-page selection cannot overwhelm the probe or completion.
 **KDE Plasma shortcut:** System Settings > Keyboard > Shortcuts > Add New >
 Command or Script. Command: `splice react --selection` (use the full path to
 `.venv/bin/splice` if not on PATH), then assign a key, e.g. Meta+Shift+R.
-Highlight text, press the key; the selection is read without copying.
+Highlight text, press the key; the selection is read without copying. The shortcut itself shows no
+toast: surfacing the result on the desktop is up to the Bridge/HUD consumer.
 See `src/strand_splice/splices/react/README.md`.
 
 ### `dossier`

@@ -271,37 +271,3 @@ def test_uri_list_non_image_falls_through(monkeypatch, uri):
 def test_stdout_json(capsys):
     surface.to_stdout(SpliceResult(text="t", data={"k": 1}), as_json=True)
     assert json.loads(capsys.readouterr().out) == {"ok": True, "title": "Strand Splice", "text": "t", "k": 1}
-
-
-def test_notify_command(monkeypatch):
-    monkeypatch.setenv("WAYLAND_DISPLAY", "wayland-0")
-    monkeypatch.setattr(surface.shutil, "which", lambda n: "/usr/bin/notify-send")
-    calls = []
-
-    def run(cmd, **kw):
-        calls.append(cmd)
-        return subprocess.CompletedProcess(cmd, 0)
-
-    monkeypatch.setattr(surface.subprocess, "run", run)
-    assert surface.emit(SpliceResult(text="body", title="T"), "notify") == "notify"
-    assert calls[0] == [
-        "notify-send", "--app-name=Strand Splice", "--transient",
-        "-t", "12000", "-i", "strand", "T", "body",
-    ]
-
-
-def test_notify_falls_back_to_stdout(monkeypatch, capsys):
-    monkeypatch.setattr(surface.shutil, "which", lambda n: None)
-    assert surface.emit(SpliceResult(text="body"), "notify") == "stdout"
-    assert "body" in capsys.readouterr().out
-
-
-def test_notify_failure_falls_back(monkeypatch):
-    monkeypatch.setenv("DISPLAY", ":0")
-    monkeypatch.setattr(surface.shutil, "which", lambda n: "/x")
-
-    def boom(cmd, **kw):
-        raise OSError("no")
-
-    monkeypatch.setattr(surface.subprocess, "run", boom)
-    assert surface.emit(SpliceResult(text="body"), "notify") == "stdout"

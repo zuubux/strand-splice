@@ -14,5 +14,5 @@ Minimal, Persona-ready starter splice (~30 lines). Folders starting with `_` are
 8. If captured text goes to a model alongside instructions, wrap it in `<untrusted_capture>...</untrusted_capture>` (see `../react/prompt.py`).
 9. Add an offline test under `tests/splices/`; `tests/test_hardening.py` shows the template contract test.
 
-Optional: set `quiet=True` on the result to skip a desktop notification (stdout / `--json` still print it).
+Optional: set `quiet=True` on the result to skip stdout prose (`--json` still prints it).
 See `../react/` for a full example.

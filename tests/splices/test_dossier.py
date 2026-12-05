@@ -50,7 +50,6 @@ def env(tmp_path, monkeypatch):
         cli, "StrandClient",
         lambda config: StrandClient(config, transport=httpx.MockTransport(handler)),
     )
-    monkeypatch.setattr(surface.sys.stdout, "isatty", lambda: False, raising=False)
     return rec
 
 

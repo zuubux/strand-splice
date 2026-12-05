@@ -12,7 +12,6 @@ splice react --clipboard --no-ocr       # never OCR an image clipboard
 splice react --clipboard --context "from a meeting slide"
 splice react --selection --dry-run
 splice react --selection --no-probe   # skip the probe gate
-splice react --selection --no-signal-toast   # brief toast when nothing connects
 splice --json react --selection
 ```
 
@@ -47,14 +46,11 @@ splice --json react --selection
   `matches` (`[{"id", "name", "archetype", "score", "summary", "confidence", "edges"}]`; `edges` are 1-hop
   `{"relation", "source", "target", "weight", "confidence"}`, preserved from the probe but not sent to the model), `signal`, `probed`, `snippet`. `text` stays
   a short human-facing sentence; orchestrators should read `data`, not parse prose.
-- **Quiet gate:** `--quiet-if-irrelevant` (default on when the surface resolves
-  to `notify`; `--no-quiet-if-irrelevant` to disable) suppresses the
-  notification on `[NO_SIGNAL]` (including the probe short-circuit). With `--json` or stdout, the result is always
-  printed (`text: "[NO_SIGNAL]"`, `signal: false`).
-- **No-signal toast (opt-in):** `--no-signal-toast` or `"react": {"no_signal_toast": true}` in
-  `~/.config/strand-splice/config.json`. On a notify surface, `[NO_SIGNAL]` then shows a brief
-  transient normal-urgency toast (low urgency is silently filtered by KDE Plasma) ("No connection in memory", 1200 ms) confirming the hotkey fired.
-  Default remains silent.
+- **Quiet gate:** `--quiet-if-irrelevant` (default off; `--no-quiet-if-irrelevant` to disable) suppresses the
+  stdout prose on `[NO_SIGNAL]` (including the probe short-circuit). With `--json` the result is always
+  printed (`text: "[NO_SIGNAL]"`, `signal: false`). Without the flag, `[NO_SIGNAL]` is printed to stdout.
+- **No desktop notifications:** `react` only writes to stdout / `--json`. The former `--no-signal-toast` flag and
+  `react.no_signal_toast` config key are removed; toasts belong to the higher-level Bridge/HUD consumer.
 - **Input guardrail:** the snippet is whitespace-normalised and clamped to `max_input_chars`
   (default 4000).
 - **Ephemeral:** every request carries `X-Strand-Distill: false` (via
@@ -67,8 +63,8 @@ splice --json react --selection
 
 1. System Settings > Keyboard > Shortcuts > Add New > Command or Script.
 2. Command: `splice react --selection` (or the absolute path to `.venv/bin/splice`).
-3. Assign a trigger, e.g. Meta+Shift+R. Requires `wl-paste` and `notify-send`.
-4. Highlight text, press the shortcut; a notification appears only on a real tie (or the optional no-signal toast). Errors (e.g. empty
-   selection, daemon down) show a critical "Strand Splice: error" toast.
+3. Assign a trigger, e.g. Meta+Shift+R. Requires `wl-paste`.
+4. Highlight text, press the shortcut. Output goes to stdout (no desktop toast is shown for results or errors;
+   a Bridge/HUD consumer should read `--json` and notify). Errors exit 1 with the message on stderr.
 
 Tests: `tests/splices/test_react.py` (offline).

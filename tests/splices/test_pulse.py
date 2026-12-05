@@ -85,7 +85,6 @@ def host(tmp_path, monkeypatch):
         cli, "StrandClient",
         lambda config: StrandClient(config, transport=httpx.MockTransport(handler)),
     )
-    monkeypatch.setattr(surface.sys.stdout, "isatty", lambda: False, raising=False)
     return h
 
 
@@ -219,7 +218,7 @@ def test_nonzero_exit_and_garbage_degrade(host, capsys):
 
 def test_malformed_output_is_tolerated(host, capsys):
     host.outputs.update({
-        "podman": "not json", "docker": "{\"Names\": \"api\", \"State\": \"Exited\"}\n{oops",
+        "podman": "not json", "docker": '{"Names": "api", "State": "Exited"}\n{oops',
         "nvidia-smi": "garbage\na, b, c, d\n", "systemctl": "x\n", "git": "",
     })
     code, out = json_run(["pulse"], capsys)
@@ -285,3 +284,57 @@ def test_probe_populates_matches_without_chat(host, capsys):
 def test_no_probe_by_default(host, capsys):
     json_run(["pulse"], capsys)
     assert host.requests == []
+
+
+def _fake_stat(devs):
+    real = collectors.os.stat
+
+    def stat(path, *a, **kw):
+        if str(path) in devs:
+            return type("St", (), {"st_dev": devs[str(path)]})()
+        return real(path, *a, **kw)
+    return stat
+
+
+def test_shared_pool_disk_is_deduplicated(host, monkeypatch, tmp_path, capsys):
+    # Btrfs-style subvolumes: st_dev differs, but (total, used) are identical.
+    monkeypatch.setattr(collectors.os, "stat", _fake_stat({"/": 1, str(tmp_path): 2}))
+    _, out = json_run(["pulse", "--resources"], capsys)
+    assert [d["path"] for d in out["resources"]["disks"]] == ["/"]
+
+
+def test_distinct_disk_is_kept(host, monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(collectors.os, "stat", _fake_stat({"/": 1, str(tmp_path): 2}))
+    sizes = {"/": Usage(100, 50, 50)}
+    monkeypatch.setattr(
+        collectors.shutil, "disk_usage", lambda p: sizes.get(p, Usage(200, 10, 190))
+    )
+    _, out = json_run(["pulse", "--resources"], capsys)
+    assert [d["path"] for d in out["resources"]["disks"]] == ["/", str(tmp_path)]
+
+
+def test_same_st_dev_is_not_duplicated(host, monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(collectors.os, "stat", _fake_stat({"/": 1, str(tmp_path): 1}))
+    monkeypatch.setattr(collectors.shutil, "disk_usage", lambda p: Usage(200, 10, 190))
+    _, out = json_run(["pulse", "--resources"], capsys)
+    assert [d["path"] for d in out["resources"]["disks"]] == ["/"]
+
+
+def test_systemd_hex_escapes_are_unescaped(host, capsys):
+    host.outputs["systemctl"] = (
+        "app-imsettings\\x2dstart@autostart.service loaded failed failed IM settings\n"
+    )
+    host.entities = {"app-imsettings-start@autostart.service": [
+        {"id": 3, "name": "IM", "archetype": "system", "score": 0.8}]}
+    _, out = json_run(["pulse", "--services", "--probe"], capsys)
+    unit = "app-imsettings-start@autostart.service"
+    assert [u["unit"] for u in out["services"]["failed"]] == [unit]
+    assert out["anomalies"] == [f"failed unit: {unit}"]
+    assert unit in out["text"] and "\\x2d" not in out["text"]
+    assert [json.loads(r.content)["query"] for r in host.requests] == [unit]
+    assert out["matched_entities"] == 1
+
+
+def test_unescape_unit_helper():
+    assert collectors.unescape_unit("a\\x2db\\x2Fc\\xZZ") == "a-b/c\\xZZ"
+    assert collectors.unescape_unit("plain.service") == "plain.service"

@@ -7,7 +7,7 @@ src/strand_splice/
     config.py         socket/TCP/token/model resolution (env + splice config only)
     strand_client.py  httpx client (UDS first, TCP fallback), error classes
     capture.py        input readers returning `CaptureResult(text, source, mime_type)` (text, stdin, wl-paste primary/clipboard/`--selection-or-clipboard`; image-only offers via `--list-types` are OCRed with the `tesseract` CLI or rejected; `text/uri-list` pointing at a local image file is OCRed from the file); normalise + clamp
-    surface.py        output adapters (notify, stdout/JSON)
+    surface.py        output adapter (stdout / JSON only)
     contract.py       BaseSplice ABC (`intent`), SpliceContext, SpliceResult (+ `SpliceResult.persona()`)
   splices/
     _template/        copy-paste starter (never loaded)
@@ -69,20 +69,15 @@ tests/                offline pytest suite (tests/splices/ per-splice)
 
 ## Surfaces
 
-`auto` uses stdout on a TTY; otherwise `notify-send` via `surface.build_notify_command`:
-`--app-name="Strand Splice"`, `--transient` (when `SpliceResult.transient`),
-`--replace-id=<notify_replace_id>` (only when explicitly configured; omitted by default so KDE Plasma delivers every toast), `-t <timeout_ms>` (default 12000),
-`-u <urgency>` and `-i <icon>` (default `strand`) when set.
-Notify requires the binary plus a display/DBus environment variable; any failure
-falls back to stdout. `--json` always goes to stdout. A non-zero `notify-send` exit (e.g. a rejected flag) also falls back to stdout.
+`auto` and `stdout` both deliver to stdout (`surface.emit`, `surface.resolve_surface` always return
+`"stdout"`); `--json` prints the structured payload on stdout. `--surface notify` is still accepted for
+backwards compatibility but is deprecated: `cli.main` prints a warning to stderr and treats it as `stdout`.
+`surface.py` has no `subprocess`/`notify-send` code, and `SpliceResult` carries no notification hints
+(`timeout_ms`, `transient`, `urgency`, `icon` and the `notify_replace_id` config key were removed).
+Desktop notifications are not a splice concern: they belong to the future Bridge / Mission Control (HUD) consumer, which reads `--json`.
 
-`SpliceResult` carries notification hints: `timeout_ms: int | None = None`,
-`transient: bool = True`, `urgency: str | None = None`, `icon: str | None = "strand"`.
-
-**Error toasts:** in `cli.main`, a `CaptureError`/`StrandError` still prints to stderr and
-exits 1; if the resolved surface is `notify` and `--json` is not set it also emits a
-`Strand Splice: error` toast (`urgency="critical"`, `timeout_ms=5000`) so failures from
-desktop shortcuts are visible. With `--json` the error payload is `{"ok": false, "title", "text", "error_code": exc.code}`.
+**Errors:** in `cli.main`, a `CaptureError`/`StrandError` prints to stderr and exits 1, with no desktop
+toast. With `--json` the error payload is `{"ok": false, "title", "text", "error_code": exc.code}` on stdout.
 
 **Persona contract:** `BaseSplice.intent` (`"read"` default | `"write"`) and `SpliceResult.persona(text, *, input_source, snippet, intent="read", signal=True, matches=(), extra=None, **result_fields)` guarantee every `data` dict has `intent`, `input_source`, `signal` (bool), `matched_entities` (int), `matches` (list of dicts) and `snippet` (str); splice-specific keys go in `extra` and cannot override the baseline.
 
@@ -111,9 +106,8 @@ image `CaptureError`. A uri-list that is not a local existing image file falls t
 trailing whitespace and clamps to `Config.max_input_chars` (`max_input_chars` in the
 splice config, default 4000). Splices pass `ctx.config.max_input_chars`.
 
-`SpliceResult.quiet=True` tells the CLI to skip the *notification* (it is ignored
-for `--json`/stdout, which always print). `surface.resolve_surface()` reports
-whether output will go to `notify` or `stdout` so a splice can pick defaults.
+`SpliceResult.quiet=True` tells the CLI to skip stdout *prose* (it is ignored
+for `--json`, which always prints).
 
 ## The `react` splice
 
@@ -131,12 +125,7 @@ reference model for the future Persona consumer. Strand injects its memory delta
 server-side, so the splice sends only the snippet (plus context). It always passes `distill=False`, so background/hotkey probes are
 ephemeral and never trigger distillation into Strand's memory. A reply equal to `[NO_SIGNAL]` (tolerating whitespace/quotes) or empty
 is normalised to `[NO_SIGNAL]`, `data["signal"]=False`, and `quiet=True` when
-`--quiet-if-irrelevant` is on (default: on when `resolve_surface` is `notify`).
-With `--no-signal-toast` (or `react.no_signal_toast` in the config) on a notify surface,
-the quiet result is replaced by a brief "No connection in memory" toast
-(`quiet=False`, `transient=True`, `urgency="normal"`, `timeout_ms=1200`; low urgency is filtered by Plasma); default stays silent.
-**Prompt-injection framing:** the snippet is sent as `<untrusted_capture>\n...\n</untrusted_capture>` (a literal `<untrusted_capture` tag inside the capture is defanged) and the system prompt says to treat it purely as data. `react` calls `ctx.client.probe_matches()` and builds results with `SpliceResult.persona()`; `data` also has `context` and `probed`.
-Only core modules are used; no direct `httpx`/`subprocess`.
+`--quiet-if-irrelevant` is on (default: off). `--json` always prints the structured result.
 
 #### The dossier splice
 
@@ -178,7 +167,7 @@ or with `--stats` `Entities: E, edges: D, episodes: P` plus `By archetype: ...`.
 `intent = "read"`, zero LLM, never `quiet`, `input_source="none"` (no `capture()`). `collectors.py` holds every OS-specific probe
 (`COLLECTORS`: `resources`, `services`, `containers`, `workspace`), built on stdlib plus `shutil.which()`-gated CLIs
 (`systemctl --user --failed`, `podman`/`docker ps -a --format json`, `nvidia-smi`, `git status --porcelain=v1 -b`), each subprocess
-bounded by `timeout=3`. Every collector returns a dict with `available`/`reason` and degrades instead of raising, so another OS
+bounded by `timeout=3`. Disk entries are de-duplicated (same `st_dev` or identical total/used bytes as `/`, e.g. Btrfs/ZFS subvolumes) and failed unit names are `\xHH`-unescaped. Every collector returns a dict with `available`/`reason` and degrades instead of raising, so another OS
 can swap in a collector without changing flags or the JSON shape. `splice.py` is orchestration only: pick sections (`--resources`,
 `--services`, `--containers`, `--git`; all when none), collect, derive `anomalies` (failed units, exited containers, disks >= 90%),
 optionally (`--probe`) run `ctx.client.probe_matches()` for hostname, failed units, containers and repo (max 10 names, de-duplicated

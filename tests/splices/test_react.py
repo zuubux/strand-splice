@@ -15,7 +15,7 @@ from strand_splice.splices.react.prompt import NO_SIGNAL, SYSTEM_PROMPT
 
 @pytest.fixture
 def env(tmp_path, monkeypatch):
-    """Fake HOME, fake wl-paste/notify-send, mocked Strand. Returns recorder dict."""
+    """Fake HOME, fake wl-paste, mocked Strand. Returns recorder dict."""
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.delenv("STRAND_SOCKET_PATH", raising=False)
     monkeypatch.setenv("STRAND_SPLICE_MODEL", "test-model")
@@ -46,8 +46,6 @@ def env(tmp_path, monkeypatch):
         cli, "StrandClient",
         lambda config: StrandClient(config, transport=httpx.MockTransport(handler)),
     )
-    # Pretend stdout is not a TTY so `auto` resolves to notify.
-    monkeypatch.setattr(surface.sys.stdout, "isatty", lambda: False, raising=False)
     return rec
 
 
@@ -56,12 +54,13 @@ def run(argv):
 
 
 def notifications(rec):
+    """Any notify-send invocation recorded (must always be empty)."""
     return [c for c in rec["cmds"] if c[0] == "notify-send"]
 
 
 def test_selection_capture_sends_snippet(env, capsys):
     env["reply"] = "This is the M3 bolt from your bracket project; it's the wrong length."
-    assert run(["--surface", "notify", "react", "--selection"]) == 0
+    assert run(["--surface", "stdout", "react", "--selection"]) == 0
     assert ["wl-paste", "--primary", "--no-newline"] in env["cmds"]
     msgs = env["requests"][0]["messages"]
     assert msgs[0] == {"role": "system", "content": SYSTEM_PROMPT}
@@ -70,33 +69,33 @@ def test_selection_capture_sends_snippet(env, capsys):
 
 
 def test_react_sends_distill_false(env):
-    assert run(["--surface", "notify", "react", "--selection"]) == 0
+    assert run(["--surface", "stdout", "react", "--selection"]) == 0
     assert env["headers"][0]["x-strand-distill"] == "false"
 
 
 def test_default_input_is_primary_selection(env):
-    assert run(["--surface", "notify", "react"]) == 0
+    assert run(["--surface", "stdout", "react"]) == 0
     assert ["wl-paste", "--primary", "--no-newline"] in env["cmds"]
 
 
 def test_clipboard_and_text_inputs(env):
-    run(["--surface", "notify", "react", "--clipboard"])
+    run(["--surface", "stdout", "react", "--clipboard"])
     assert ["wl-paste", "--no-newline"] in env["cmds"]
-    run(["--surface", "notify", "react", "--text", "hello there"])
+    run(["--surface", "stdout", "react", "--text", "hello there"])
     assert "hello there" in env["requests"][-1]["messages"][-1]["content"]
 
 
-def test_no_signal_suppresses_notification(env, capsys):
+def test_no_signal_prints_by_default(env, capsys):
     env["reply"] = NO_SIGNAL
-    assert run(["--surface", "notify", "react", "--selection"]) == 0
+    assert run(["react", "--selection"]) == 0
+    assert capsys.readouterr().out.strip() == NO_SIGNAL
     assert notifications(env) == []
-    assert capsys.readouterr().out == ""
 
 
-def test_no_signal_with_surrounding_whitespace_suppressed(env):
+def test_no_signal_with_surrounding_whitespace_quiet(env, capsys):
     env["reply"] = f"  {NO_SIGNAL}\n"
-    run(["--surface", "notify", "react", "--selection"])
-    assert notifications(env) == []
+    run(["react", "--selection", "--quiet-if-irrelevant"])
+    assert capsys.readouterr().out == "" and notifications(env) == []
 
 
 def test_no_signal_json_still_returns_clean_result(env, capsys):
@@ -115,19 +114,17 @@ def test_no_signal_stdout_prints(env, capsys):
     assert capsys.readouterr().out.strip() == NO_SIGNAL
 
 
-def test_positive_match_sends_notification(env, capsys):
+def test_positive_match_prints_to_stdout(env, capsys):
     env["reply"] = "Contradicts your note that the bracket uses M4 bolts."
-    assert run(["--surface", "notify", "react", "--selection"]) == 0
-    notes = notifications(env)
-    assert len(notes) == 1
-    assert notes[0][-1] == env["reply"]
-    assert capsys.readouterr().out == ""
+    assert run(["react", "--selection"]) == 0
+    assert capsys.readouterr().out.strip() == env["reply"]
+    assert notifications(env) == []
 
 
-def test_no_quiet_flag_notifies_on_no_signal(env):
+def test_quiet_flag_suppresses_prose_on_no_signal(env, capsys):
     env["reply"] = NO_SIGNAL
-    run(["--surface", "notify", "react", "--selection", "--no-quiet-if-irrelevant"])
-    assert len(notifications(env)) == 1
+    run(["react", "--selection", "--quiet-if-irrelevant"])
+    assert capsys.readouterr().out == "" and notifications(env) == []
 
 
 def test_dry_run_does_not_call_strand(env, capsys):
@@ -142,7 +139,7 @@ def test_empty_selection_is_input_error(env, monkeypatch, capsys):
         subprocess, "run",
         lambda cmd, **kw: subprocess.CompletedProcess(cmd, 1, stdout="", stderr="none"),
     )
-    assert run(["--surface", "notify", "react", "--selection"]) == 1
+    assert run(["--surface", "stdout", "react", "--selection"]) == 1
     assert "Input error" in capsys.readouterr().err
     assert env["requests"] == []
 
@@ -177,16 +174,16 @@ def test_empty_probe_short_circuits(env, capsys):
     assert completions(env) == [] and env["requests"] == []
 
 
-def test_empty_probe_quiet_notification_suppressed(env):
+def test_empty_probe_quiet_suppressed(env, capsys):
     env["matches"] = []
-    assert run(["--surface", "notify", "react", "--selection"]) == 0
-    assert notifications(env) == [] and completions(env) == []
+    assert run(["react", "--selection", "--quiet-if-irrelevant"]) == 0
+    assert capsys.readouterr().out == "" and completions(env) == []
 
 
-def test_empty_probe_no_quiet_flag_notifies(env):
+def test_empty_probe_no_quiet_flag_prints(env, capsys):
     env["matches"] = []
-    run(["--surface", "notify", "react", "--selection", "--no-quiet-if-irrelevant"])
-    assert len(notifications(env)) == 1 and completions(env) == []
+    run(["react", "--selection", "--no-quiet-if-irrelevant"])
+    assert capsys.readouterr().out.strip() == NO_SIGNAL and completions(env) == []
 
 
 def test_empty_probe_stdout_prints_no_signal(env, capsys):
@@ -223,46 +220,17 @@ def test_no_model_omits_model_field(env, monkeypatch):
     assert "model" not in env["requests"][0]
 
 
-def test_no_signal_toast_flag_emits_normal_urgency_toast(env, capsys):
+def test_no_signal_toast_flag_removed(env, capsys):
+    with pytest.raises(SystemExit):
+        run(["react", "--selection", "--no-signal-toast"])
+
+
+def test_json_always_prints_even_when_quiet(env, capsys):
     env["matches"] = []
-    assert run(["--surface", "notify", "react", "--selection", "--no-signal-toast"]) == 0
-    notes = notifications(env)
-    assert len(notes) == 1
-    cmd = notes[0]
-    assert cmd[-1] == "No connection in memory"
-    assert cmd[cmd.index("-u") + 1] == "normal"
-    assert cmd[cmd.index("-t") + 1] == "1200" and "--transient" in cmd
-    assert completions(env) == [] and capsys.readouterr().out == ""
-
-
-def test_no_signal_toast_after_completion_no_signal(env):
-    env["reply"] = NO_SIGNAL
-    run(["--surface", "notify", "react", "--selection", "--no-signal-toast"])
-    notes = notifications(env)
-    assert len(notes) == 1 and notes[0][-1] == "No connection in memory"
-
-
-def test_no_signal_toast_from_config(env, tmp_path):
-    cfg = tmp_path / ".config" / "strand-splice"
-    cfg.mkdir(parents=True)
-    (cfg / "config.json").write_text(json.dumps({"react": {"no_signal_toast": True}}))
-    env["matches"] = []
-    run(["--surface", "notify", "react", "--selection"])
-    assert notifications(env)[0][-1] == "No connection in memory"
-
-
-def test_no_signal_toast_default_is_silent(env):
-    env["matches"] = []
-    run(["--surface", "notify", "react", "--selection"])
+    run(["--json", "react", "--selection", "--quiet-if-irrelevant"])
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["text"] == NO_SIGNAL and payload["signal"] is False
     assert notifications(env) == []
-
-
-def test_no_signal_toast_not_on_stdout_or_json(env, capsys):
-    env["matches"] = []
-    run(["--surface", "stdout", "react", "--selection", "--no-signal-toast"])
-    assert capsys.readouterr().out.strip() == NO_SIGNAL and notifications(env) == []
-    run(["--json", "react", "--selection", "--no-signal-toast"])
-    assert json.loads(capsys.readouterr().out)["text"] == NO_SIGNAL
 
 
 def test_react_clamps_selection(env, monkeypatch):
