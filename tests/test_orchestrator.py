@@ -334,3 +334,55 @@ def test_discovery_used(env, monkeypatch):
     monkeypatch.setattr(cli, "discover_splices", lambda *a: calls.append(1) or real(*a))
     SpliceOrchestrator().run("pulse", ctx=env["ctx"])
     assert calls == [1]
+
+
+# ---- disabled splices --------------------------------------------------------
+def _disabled_ctx(env, *names):
+    cfg = dataclasses.replace(load_config(), disabled_splices=frozenset(names))
+    return dataclasses.replace(env["ctx"], config=cfg)
+
+
+def test_run_disabled_splice_does_not_execute(env):
+    out = SpliceOrchestrator().run("browse", ["--stats"], ctx=_disabled_ctx(env, "browse"))
+    assert not out.ok and out.error_code == "splice_disabled" and "browse" in out.error
+    assert out.result is None and env["requests"] == []
+    stub = Stub(RuntimeError("must not run"))
+    out = SpliceOrchestrator(splices={"boom": stub}).run("boom", ctx=_disabled_ctx(env, "boom"))
+    assert out.error_code == "splice_disabled"
+
+
+def test_gather_marks_disabled_branch_only(env):
+    ctx = _disabled_ctx(env, "recall")
+    res = SpliceOrchestrator().gather(
+        [("b", "browse", ("--stats",)), ("r", "recall", ())], ctx=ctx)
+    assert res["b"].ok and res["r"].error_code == "splice_disabled"
+
+
+def test_triage_disabled_dossier_and_recall_recorded(env):
+    env["host"] = BROKEN
+    report = SpliceOrchestrator().triage_host(
+        synthesize=True, ctx=_disabled_ctx(env, "dossier", "recall"))
+    assert report.ok and report.targets == ("foo.service", "db")
+    for outs in report.investigations.values():
+        assert outs["dossier"].error_code == "splice_disabled"
+        assert outs["recall"].error_code == "splice_disabled"
+    ps = paths(env)
+    assert "/v1/memory/probe" not in ps and "/v1/memory/episodes" not in ps
+    assert report.llm_used and ps.count("/v1/chat/completions") == 1
+    json.dumps(report.to_dict())
+
+
+def test_triage_only_dossier_disabled(env):
+    env["host"] = BROKEN
+    report = SpliceOrchestrator().triage_host(ctx=_disabled_ctx(env, "dossier"))
+    assert report.ok
+    for outs in report.investigations.values():
+        assert outs["dossier"].error_code == "splice_disabled" and outs["recall"].ok
+
+
+def test_triage_pulse_disabled_skips_everything(env):
+    env["host"] = BROKEN
+    report = SpliceOrchestrator().triage_host(synthesize=True, ctx=_disabled_ctx(env, "pulse"))
+    assert not report.ok and report.pulse.error_code == "splice_disabled"
+    assert report.investigations == {} and not report.llm_used
+    assert env["requests"] == []

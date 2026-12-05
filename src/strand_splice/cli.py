@@ -54,12 +54,32 @@ def _add_global_flags(parser: argparse.ArgumentParser, *, trailing: bool) -> Non
                         help="Model to request (overrides configured default)")
 
 
+LIST_COMMAND = "list"  # reserved subcommand: `splice list`
+
+
+def _inventory(splices: dict[str, BaseSplice], config) -> SpliceResult:
+    rows = [
+        {"name": n, "intent": getattr(splices[n], "intent", "read"),
+         "enabled": config.is_splice_enabled(n)}
+        for n in sorted(splices)
+    ]
+    lines = [
+        f"{r['name']}  {r['intent']}  {'active' if r['enabled'] else 'disabled'}" for r in rows
+    ] or ["(no splices installed)"]
+    return SpliceResult(text="\n".join(lines), title="Strand: list", data={"splices": rows})
+
+
 def build_parser(splices: dict[str, BaseSplice]) -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="splice", description="Strand Splice: tools on top of Strand.")
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     _add_global_flags(parser, trailing=False)
     sub = parser.add_subparsers(dest="splice_name", metavar="SPLICE",
                                 title="splices" if splices else None)
+    if LIST_COMMAND in splices:
+        raise ValueError(f"'{LIST_COMMAND}' is a reserved subcommand and cannot be a splice name")
+    lp = sub.add_parser(LIST_COMMAND, help="List discovered splices and whether they are enabled",
+                        description="List discovered splices with intent and status.")
+    _add_global_flags(lp, trailing=True)
     for name in sorted(splices):
         s = splices[name]
         sp = sub.add_parser(name, help=s.description, description=s.description)
@@ -95,7 +115,15 @@ def main(argv: Sequence[str] | None = None, splices: dict[str, BaseSplice] | Non
         client_factory=lambda: StrandClient(config),
     )
     try:
-        result = splices[args.splice_name].run(args, ctx)
+        if args.splice_name == LIST_COMMAND:
+            result = _inventory(splices, config)
+        else:
+            if not config.is_splice_enabled(args.splice_name):
+                raise CaptureError(
+                    f"splice '{args.splice_name}' is disabled (see disabled_splices)",
+                    code="splice_disabled",
+                )
+            result = splices[args.splice_name].run(args, ctx)
     except CaptureError as exc:
         result = SpliceResult(
             text=f"Input error: {exc}", ok=False, data={"error_code": exc.code}

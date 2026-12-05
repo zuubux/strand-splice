@@ -77,6 +77,13 @@
 - `SpliceResult.quiet` suppresses stdout prose only; `--json` always prints, so no-signal `react` runs stay composable.
 - Tests must never spawn the host's `notify-send` (`tests/conftest.py` enforces this for `subprocess.run`/`Popen`).
 
+## Splice enable/disable
+
+- `disabled_splices` (lowercase, trimmed names in `~/.config/strand-splice/config.json`) is enforced both in `cli.main` and `SpliceOrchestrator` with `error_code` `splice_disabled`, before any capture or Strand call.
+- Check enablement only via `Config.is_splice_enabled()`; change it only via `set_splice_enabled()` (atomic write, `0700` dir / `0600` file, preserves other keys). Never write under `~/.config/strand/`.
+- `list` is a reserved CLI subcommand (`splice list [--json]`); no splice may be named `list`.
+- Orchestrator recipes must tolerate disabled branches: record the `splice_disabled` outcome, never crash, and skip `complete()` when `pulse` is disabled.
+
 ## Known limitations
 
 - No streaming; `stream=False` only.

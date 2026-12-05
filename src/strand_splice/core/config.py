@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Mapping
@@ -24,6 +25,10 @@ def _home() -> Path:
 
 def splice_config_path() -> Path:
     return _home() / ".config" / "strand-splice" / "config.json"
+
+
+def _norm_name(name: Any) -> str:
+    return name.strip().lower() if isinstance(name, str) else ""
 
 
 def _load_json(path: Path) -> dict[str, Any]:
@@ -43,6 +48,10 @@ class Config:
     timeout: float = 120.0
     max_input_chars: int = DEFAULT_MAX_INPUT_CHARS
     splice: dict[str, Any] = field(default_factory=dict, repr=False)  # raw config may hold api_key
+    disabled_splices: frozenset[str] = frozenset()
+
+    def is_splice_enabled(self, name: str) -> bool:
+        return _norm_name(name) not in self.disabled_splices
 
 
 def resolve_socket_path(env: Mapping[str, str]) -> str | None:
@@ -98,11 +107,17 @@ def _pos_int(cfg: Mapping[str, Any], name: str, default: int) -> int:
     return value
 
 
-def load_config(env: Mapping[str, str] | None = None) -> Config:
-    env = os.environ if env is None else env
-    splice_cfg = _load_json(splice_config_path())
+def _disabled_set(cfg: Mapping[str, Any]) -> frozenset[str]:
+    """Lowercased, trimmed names from `disabled_splices`; non-lists and non-strings are ignored."""
+    raw = cfg.get("disabled_splices")
+    if not isinstance(raw, list):
+        return frozenset()
+    return frozenset(n for n in (_norm_name(v) for v in raw) if n)
+
+
+def _build_config(env: Mapping[str, str], splice_cfg: dict[str, Any]) -> Config:
     timeout = splice_cfg.get("timeout", 120.0)
-    if not isinstance(timeout, (int, float)) or timeout <= 0:
+    if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or timeout <= 0:
         timeout = 120.0
     return Config(
         socket_path=resolve_socket_path(env),
@@ -112,4 +127,49 @@ def load_config(env: Mapping[str, str] | None = None) -> Config:
         timeout=float(timeout),
         max_input_chars=_pos_int(splice_cfg, "max_input_chars", DEFAULT_MAX_INPUT_CHARS),
         splice=splice_cfg,
+        disabled_splices=_disabled_set(splice_cfg),
     )
+
+
+def load_config(env: Mapping[str, str] | None = None) -> Config:
+    env = os.environ if env is None else env
+    return _build_config(env, _load_json(splice_config_path()))
+
+
+def set_splice_enabled(name: str, enabled: bool, *, path: Path | None = None) -> Config:
+    """Persist a splice's enabled state in `config.json` (default
+    `~/.config/strand-splice/config.json`) and return the reloaded `Config`.
+
+    Atomic (temp file + `os.replace`); directory is 0700, file 0600; every other
+    existing key is preserved. `disabled_splices` is stored sorted and lowercase."""
+    key = _norm_name(name)
+    if not key:
+        raise ValueError("splice name must be a non-empty string")
+    target = Path(path) if path is not None else splice_config_path()
+    data = _load_json(target)
+    disabled = set(_disabled_set(data))
+    if enabled:
+        disabled.discard(key)
+    else:
+        disabled.add(key)
+    data["disabled_splices"] = sorted(disabled)
+
+    target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    os.chmod(target.parent, 0o700)
+    fd, tmp = tempfile.mkstemp(dir=target.parent, prefix=".config-", suffix=".tmp")
+    try:
+        os.fchmod(fd, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(data, fh, indent=2, sort_keys=True)
+            fh.write("\n")
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp, target)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+    os.chmod(target, 0o600)
+    return _build_config(os.environ, data)

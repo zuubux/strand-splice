@@ -224,6 +224,14 @@ Nothing is spawned: splices run in-process.
 - Without a context, `load_config()` plus a lazily created `StrandClient` are used and closed (if the client has `close()`) on exit; a caller-supplied context is never closed.
 - Module-level `run()`, `gather()` and `triage_host()` wrap a fresh orchestrator.
 
+## Splice enable/disable (`disabled_splices`)
+
+- `Config.disabled_splices: frozenset[str]` is loaded from `config.json` key `"disabled_splices"` (trimmed, lowercased; non-list values and non-string entries ignored). `Config.is_splice_enabled(name)` is the single check.
+- `set_splice_enabled(name, enabled, *, path=None) -> Config` (in `core/config.py`) writes the file atomically (temp file + `os.replace`), dir `0700` / file `0600`, preserving every other key; it is the write API for the CLI and the future ORCH-2 HUD.
+- `cli.main` handles the reserved `list` subcommand (`splice list [--json]`: `name`, `intent`, `enabled` per discovered splice) and, before `run()` (so before `capture()` or any Strand call), raises `CaptureError(code="splice_disabled")` for a disabled splice.
+- `SpliceOrchestrator._run` (hence `run()`, `gather()`, `triage_host()`) returns `SpliceOutcome(ok=False, error_code="splice_disabled")` without parsing arguments or executing. `triage_host()` keeps disabled `dossier`/`recall` outcomes in `investigations`; a disabled `pulse` yields `ok=False` and no synthesis.
+- `core` still never imports `splices/*`; enforcement is name-based only.
+
 ## Black-box boundary
 
 strand-splice never reads Strand's config (`~/.config/strand/config.json`) or

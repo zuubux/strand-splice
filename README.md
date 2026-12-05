@@ -69,6 +69,22 @@ config > none. `"model"` is only included in `/v1/chat/completions` requests whe
 explicitly overridden this way; otherwise it is omitted and Strand falls back to
 its configured `model_default`. strand-splice never reads `~/.config/strand/`.
 
+### Enabling and disabling splices
+
+`splice list` shows every discovered splice with its `intent` and status (`active` or `disabled`); `splice list --json` prints
+`{"ok": true, "title": "Strand: list", "text": ..., "splices": [{"name", "intent", "enabled"}, ...]}`. (`list` is reserved and cannot be a splice name.)
+
+Disable splices with a `disabled_splices` list in `~/.config/strand-splice/config.json` (names are trimmed and lowercased; a missing, empty or non-list value, and non-string entries, are ignored):
+
+```json
+{"disabled_splices": ["pulse", "recall"]}
+```
+
+Invoking a disabled splice (`splice pulse`) fails before any capture or Strand call with `error_code` `splice_disabled` (exit 1; `--json` prints `{"ok": false, ..., "error_code": "splice_disabled"}`).
+Python callers use `Config.is_splice_enabled(name)` and `set_splice_enabled(name, enabled, *, path=None) -> Config` from `strand_splice.core.config`, which atomically rewrites `config.json`
+(dir `0700`, file `0600`, all other keys preserved). `SpliceOrchestrator.run()` returns `SpliceOutcome(ok=False, error_code="splice_disabled")` for disabled splices; `triage_host()` records
+`splice_disabled` outcomes for disabled `dossier`/`recall` in `investigations`, and returns `ok=False` (no further calls, no `complete()`) if `pulse` is disabled.
+
 ## Delivery
 
 Results go to stdout: plain `text`, or one JSON object with `--json` (the contract is unchanged:

@@ -235,3 +235,76 @@ def test_quiet_suppresses_prose_but_not_json(capsys):
     assert capsys.readouterr().out == ""
     assert cli.main(["--json", "echo"], splices={"echo": Quiet()}) == 0
     assert json.loads(capsys.readouterr().out)["text"] == "hush"
+
+
+# ---- splice list / disabled_splices ----
+def _disable(*names):
+    from strand_splice.core.config import set_splice_enabled
+
+    for n in names:
+        set_splice_enabled(n, False)
+
+
+def test_splice_list_prose(capsys):
+    _disable("fail")
+    rc = cli.main(["list"], splices={"echo": Echo(), "fail": Failing()})
+    assert rc == 0
+    assert capsys.readouterr().out.splitlines() == ["echo  read  active", "fail  read  disabled"]
+
+
+def test_splice_list_json(capsys):
+    _disable("fail")
+    rc = cli.main(["--json", "list"], splices={"echo": Echo(), "fail": Failing()})
+    assert rc == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["ok"] is True and payload["title"] == "Strand: list"
+    assert payload["splices"] == [
+        {"name": "echo", "intent": "read", "enabled": True},
+        {"name": "fail", "intent": "read", "enabled": False},
+    ]
+    assert "echo" in payload["text"]
+    assert cli.main(["list", "--json"], splices={"echo": Echo()}) == 0
+    assert json.loads(capsys.readouterr().out)["splices"][0]["name"] == "echo"
+
+
+def test_splice_list_empty(capsys):
+    assert cli.main(["list"], splices={}) == 0
+    assert "no splices" in capsys.readouterr().out
+
+
+def test_splice_named_list_is_reserved():
+    class Listy(Echo):
+        name = "list"
+
+    with pytest.raises(ValueError):
+        cli.build_parser({"list": Listy()})
+
+
+def test_disabled_splice_fails_before_running(capsys):
+    calls = []
+
+    class Spy(Echo):
+        def run(self, args, ctx):
+            calls.append(1)
+            return super().run(args, ctx)
+
+    _disable("echo")
+    rc = cli.main(["echo"], splices={"echo": Spy()})
+    assert rc == 1 and calls == []
+    assert "disabled" in capsys.readouterr().err
+
+
+def test_disabled_splice_json_error_code(capsys):
+    _disable("echo")
+    rc = cli.main(["--json", "echo"], splices={"echo": Echo()})
+    assert rc == 1
+    out = capsys.readouterr()
+    assert "disabled" in out.err
+    payload = json.loads(out.out)
+    assert payload["ok"] is False and payload["error_code"] == "splice_disabled"
+
+
+def test_other_splices_run_when_one_is_disabled(capsys):
+    _disable("fail")
+    assert cli.main(["echo"], splices={"echo": Echo(), "fail": Failing()}) == 0
+    assert "hi|dry=False" in capsys.readouterr().out

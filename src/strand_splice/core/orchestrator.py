@@ -222,6 +222,11 @@ class SpliceOrchestrator:
                 name, False, None, f"Unknown splice '{name}' (available: {known})",
                 "unknown_splice", _ms(started),
             )
+        if not ctx.config.is_splice_enabled(name):
+            return SpliceOutcome(
+                name, False, None, f"Splice '{name}' is disabled (see disabled_splices)",
+                "splice_disabled", _ms(started),
+            )
         parser = _QuietParser(prog=name, description=getattr(splice, "description", None))
         try:
             splice.configure_parser(parser)

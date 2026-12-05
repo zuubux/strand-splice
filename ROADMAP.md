@@ -17,7 +17,7 @@ Check items off as they land. Every phase must keep `pytest` green, 100% offline
 
 ## Phase 3: Persona Orchestration & Bridge Layer
 - [x] **ORCH-1 Persona Consumer & Multi-Splice Chaining**: `core/orchestrator.py` (`SpliceOrchestrator`, `SpliceOutcome`, `TriageReport`) runs discovered splices in-process (`run()`), fans them out in parallel with per-branch failure isolation (`gather()`), and ships a conditional `triage_host()` recipe (`pulse` -> `dossier` + `recall` per anomaly -> optional ephemeral `distill=False` synthesis) over structured `SpliceResult.data`, never prose.
-- [ ] **ORCH-2 Mission Control / Bridge Interface**: dedicated front-end / HUD surfacing live Strand Core health (`GET /health`, `GET /v1/memory/stats`), active splice inventory, and ambient desktop triggers. Owns desktop notifications/toasts (retired from the CLI splices), driven by `--json` output.
+- [ ] **ORCH-2 Mission Control / Bridge Interface**: dedicated front-end / HUD surfacing live Strand Core health (`GET /health`, `GET /v1/memory/stats`), active splice inventory (`splice list`, toggled via `set_splice_enabled()`), and ambient desktop triggers. Owns desktop notifications/toasts (retired from the CLI splices), driven by `--json` output.
 
 ## Phase 4: Explicit Memory Write Splices (Deferred)
 - [ ] **SPL-7 `remember` (Deliberate Memory Anchor)**: `intent = "write"`, `distill=True` (`"distilled": True` in `SpliceResult.data`). Strictly user-invoked (`--text`, `--selection`, `--clipboard`, `--stdin`)—never triggered implicitly on background or selection events—to commit explicit facts, decisions, or directives into Strand's graph.
