@@ -12,6 +12,11 @@ src/strand_splice/
     host.py           host telemetry collectors (`COLLECTORS`, `anomalies_for`, `render`); the only `subprocess` user
     episodes.py       pure episode formatting (`format_time/date/compact`) shared by recall and brief
     orchestrator.py   in-process multi-splice orchestration (`SpliceOrchestrator`, `SpliceOutcome`, `TriageReport`); discovers splices, never imports from `splices/*`, no `subprocess`
+  ui/                 `strand` desktop window (optional `[ui]` extra, PySide6; ORCH-2a/2b: `app.py` tray, single-instance IPC, CLI flags; `bridge.py` alerts and pulse watch)
+    app.py            console entry `strand`; defers every Qt import, prints an install hint without PySide6
+    bridge.py         `StrandBridge` (QObject): properties/signals/slots, worker threads, structured result cards
+    qml/              main.qml (full-width control deck), Theme.qml (singleton), ConduitGlyph.qml, qmldir
+    assets/strand.svg squircle glyph / window icon
   splices/
     _template/        copy-paste starter (never loaded)
     react/            splice.py (run + quiet gate), prompt.py (prompt, NO_SIGNAL)
@@ -231,6 +236,38 @@ Nothing is spawned: splices run in-process.
 - `cli.main` handles the reserved `list` subcommand (`splice list [--json]`: `name`, `intent`, `enabled` per discovered splice) and, before `run()` (so before `capture()` or any Strand call), raises `CaptureError(code="splice_disabled")` for a disabled splice.
 - `SpliceOrchestrator._run` (hence `run()`, `gather()`, `triage_host()`) returns `SpliceOutcome(ok=False, error_code="splice_disabled")` without parsing arguments or executing. `triage_host()` keeps disabled `dossier`/`recall` outcomes in `investigations`; a disabled `pulse` yields `ok=False` and no synthesis.
 - `core` still never imports `splices/*`; enforcement is name-based only.
+
+## Desktop interface (`strand`, ORCH-2a/2b)
+
+`strand = "strand_splice.ui.app:main"` opens one window (`Strand`, 760x720, minimum 560 wide). It needs the optional `ui` extra (`PySide6>=6.7`); `app.main()` checks `importlib.util.find_spec("PySide6")`
+before any Qt import and otherwise prints an install hint (`pip install 'strand-splice[ui]'`) and exits 1, so `splice` and the core never import Qt.
+
+`ui/bridge.py::StrandBridge` talks to Strand only through `strand_splice.core` (`StrandClient`, `SpliceOrchestrator`, `discover_splices`, `set_splice_enabled`, `load_config`). Every socket or orchestrator
+call runs on a daemon worker thread and returns to the Qt thread through one queued signal; a per-kind token drops results superseded by a newer request.
+
+- Status: `refreshStatus()` -> `StrandClient.health()` + `graph_stats()` -> `connected`, `statusText` (`Connected`/`Offline`), `entities`, `edges`, `episodes`, `byArchetype`.
+- Switchboard: `refreshSplices()` (synchronous, local only) lists `name`, `intent`, `description`, `enabled`; `toggleSplice(name, enabled)` persists via `set_splice_enabled()` and refreshes.
+  `spliceCount`, `activeCount` and `activeSummary` (`6 active` / `5 of 6 active`) are derived from that list and feed the Installed Splices counter badge.
+- **Plugin tile contract:** each discovered splice renders as one tile from three `BaseSplice` attributes: `name` (concise lowercase single identifier), `intent` (`"read"`/`"write"` badge) and
+  `description` (plain English, ~45-75 characters, no CLI flag syntax, readable in a 2-line tile). The tiles are data-driven from `discover_splices()`; the window never hard-codes splice names.
+- Window layout (`qml/main.qml`), top to bottom and full width: (1) status header (glyph, `Strand Core: Connected/Offline`, entity/edge/episode counters, Refresh, Open Workbench);
+  (2) `INSTALLED SPLICES` plate with the active-count badge and a `GridLayout` of tiles (2 columns, 3 from 960 px wide); each tile has the name, intent pill and a top-right switch wired to `toggleSplice()`,
+  the description below (max 2 lines), and a dimmed border/content when disabled; (3) quick lookup and actions bar (search + Enter, Lookup, `--no-llm`, Run Brief, Run Host Triage); (4) full-width situational feed.
+- Actions: `runBrief(noLlm)` = `SpliceOrchestrator().run("brief", ["--no-llm"]?)` (`--no-llm` is a splice flag; `--dry-run`/`--json`/`--model` stay on `SpliceContext`, never in argv);
+  `runHostTriage(synthesize)` = `triage_host()`; `quickLookup(query)` = `gather()` of `dossier --text=<q>` and `recall --query=<q> --days 30`. Results are published as plain dicts
+  (`briefResult`, `triageResult`, `lookupResult`, `feedKind`) of host cards, match cards and episode cards; failures become `{ok: false, error}` cards plus `message`.
+- `openWorkbench()` runs `subprocess.Popen(["strand-workbench"], start_new_session=True)`; a missing binary surfaces a `message`, never an exception.
+
+### ORCH-2b: tray, alerts and trigger
+
+- `app.py`: `QApplication` + `QSystemTrayIcon` (`QIcon.fromTheme("strand", QIcon(assets/strand.svg))`, tooltip `Strand`). `TrayController` (Qt-free, testable with fakes) owns toggle/menu/quit, `show_message()` and IPC command routing.
+  With a tray: `quitOnLastWindowClosed(False)` and `bridge.hideOnClose` makes QML `onClosing` hide the window; without one, closing quits. `aboutToQuit` -> `bridge.shutdown()`; the QML engine is deleted before exit.
+- Single instance: `InstanceServer` (`QLocalServer`, `strand-ui-<uid>`) and `send_command()` (`QLocalSocket`). Commands: `show`, `trigger:react`. `strand --trigger react` with no running instance runs `react` once, toasts, and exits.
+  `--minimized` / `--tray` starts hidden only when a tray exists.
+- `bridge.py`: `notificationRequested(title, body, urgent)`; `triggerReact()` runs `SpliceOrchestrator().run("react", [])` on a worker, emitting `("Strand: React", text, False)` and updating the feed only when `data["signal"]` is true.
+  `startPulseWatch()` / `checkPulse()`: a 5-minute `QTimer` runs `pulse`; the set of current anomalies is diffed against the previous tick so only new ones raise an urgent `Strand: Host alert` toast (resolved anomalies may notify again if they recur). Failures never toast.
+- The global hotkey is a desktop-environment binding to `strand --trigger react` (Wayland offers no portable global grab).
+- Packaging: `packaging/desktop/strand.desktop`, `packaging/icons/strand.svg`.
 
 ## Black-box boundary
 

@@ -18,7 +18,7 @@ OCR_CONTEXT = "OCR text captured from a desktop screenshot"
 
 class Splice(BaseSplice):
     name = "react"
-    description = "Cross-reference highlighted text against Strand's working memory"
+    description = "Cross-check highlighted text against what Strand remembers"
     intent = "read"
 
     def configure_parser(self, parser: argparse.ArgumentParser) -> None:

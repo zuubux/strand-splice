@@ -82,7 +82,7 @@ def format_match_full(match: ProbeMatch) -> str:
 
 class Splice(BaseSplice):
     name = "dossier"
-    description = "Look up matching entities in Strand memory without calling an LLM"
+    description = "Look up an entity in memory with its summary and relationships"
     intent = "read"
 
     def configure_parser(self, parser: argparse.ArgumentParser) -> None:

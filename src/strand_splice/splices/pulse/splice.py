@@ -23,7 +23,7 @@ MAX_PROBE_ENTITIES = 10
 
 class Splice(BaseSplice):
     name = "pulse"
-    description = "Host and workstation status (resources, services, containers, git) without an LLM"
+    description = "Check this machine's services, containers, disks and git state"
     intent = "read"
 
     def configure_parser(self, parser: argparse.ArgumentParser) -> None:

@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Strand
+GenericName=Strand Mission Control
+Comment=Strand status, splice switchboard and situational feed
+Exec=strand
+Icon=strand
+Terminal=false
+StartupWMClass=strand
+Categories=Utility;Development;

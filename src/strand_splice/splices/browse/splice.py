@@ -42,7 +42,7 @@ def format_stats(stats: GraphStats) -> str:
 
 class Splice(BaseSplice):
     name = "browse"
-    description = "List entities (or graph totals) in Strand memory without calling an LLM"
+    description = "Browse the entities and graph totals stored in Strand memory"
     intent = "read"
 
     def configure_parser(self, parser: argparse.ArgumentParser) -> None:

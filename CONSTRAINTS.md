@@ -53,6 +53,7 @@
 - Orchestrator (`core/orchestrator.py`): discovers splices only via `discover_splices()`; it and every `splices/*` module must never hard-code cross-splice imports. It runs splices in-process
   (no `subprocess`, no `strand` imports, no `~/.config/strand/` reads) and every LLM call it makes (e.g. `triage_host(synthesize=True)`) must pass `distill=False` so automated triage never mutates `memory.db`.
   It skips synthesis under `ctx.dry_run`, wraps untrusted splice output in `<triage_context>` (defanged), and converts every per-splice failure into `SpliceOutcome(ok=False)` with a stable `error_code`.
+- Plugin tile metadata: every splice is a tile in the `strand` control deck. `name` is a concise lowercase single identifier, `intent` is `"read"` or `"write"` (the tile badge), and `description` is a crisp plain-English summary of ~45-75 characters with no CLI flag syntax (e.g. no `--no-llm`), so it fits a 2-line tile without awkward truncation. `_template` is the reference; `tests/ui/test_bridge.py` enforces it for the shipped splices.
 - Doc-sync rule: any change to core contracts, CLI flags, or splices must update `README.md`, `ARCHITECTURE.md`, `CONSTRAINTS.md`, and the relevant splice `README.md` in the same pass.
 
 ## Tests
@@ -72,8 +73,8 @@
 
 - Delivery is stdout (prose) or `--json`. `auto` and `stdout` are identical; `--surface notify` is accepted only
   as a deprecated alias that warns on stderr and delivers to stdout.
-- Never invoke `notify-send` (or any desktop notifier) from `strand_splice`: no toasts for results or errors.
-  Desktop notifications belong to the future Bridge / Mission Control (HUD) consumer, which reads `--json`.
+- Never invoke `notify-send` (or any desktop notifier) from splices, `core/` or the CLI: no toasts for results or errors.
+  Desktop notifications belong solely to `strand_splice.ui` (`StrandBridge.notificationRequested` shown via `QSystemTrayIcon.showMessage`, headless no-op).
 - `SpliceResult.quiet` suppresses stdout prose only; `--json` always prints, so no-signal `react` runs stay composable.
 - Tests must never spawn the host's `notify-send` (`tests/conftest.py` enforces this for `subprocess.run`/`Popen`).
 
@@ -93,7 +94,7 @@
 - A `text/uri-list` offer (no text or `image/*` type) whose first non-comment `file://` URI is an existing local image file (`.png`, `.jpg`, `.jpeg`, `.webp`, `.bmp`, `.tif`, `.tiff`) follows the same OCR policy via `tesseract <resolved absolute path> stdout quiet` (`timeout=10`, max 20 MiB, regular files only); only local `file://` paths are read (no remote URLs), using stdlib `urllib.parse`/`pathlib` only. Non-image or missing files fall through to the normal text read.
 - `--selection-or-clipboard` falls back to the clipboard only when the primary selection is empty/unavailable, not on an image error.
 - `react` output must stay strictly declarative: the prompt forbids questions and invitations to reply.
-- Shipped splices: `react`, `dossier`, `browse`, `pulse` and `recall`; `_template` is the starter.
+- Shipped splices: `react`, `dossier`, `browse`, `pulse`, `recall` and `brief`; `_template` is the starter.
 - `pulse` is a zero-LLM, read-only host telemetry splice: never `complete()`, never `quiet`, never writes memory. Runtime stays `httpx` alone (no `psutil`); probes use stdlib plus optional CLIs via `shutil.which()` (`systemctl`, `podman`/`docker`, `nvidia-smi`, `git`), each bounded by `timeout=3`; missing tools, non-zero exits and malformed output degrade to `available: false`, never raise. OS-specific probes stay in `core/host.py` so new OS collectors do not change flags or JSON shape. It never reads `~/.config/strand/`. Its only Strand call is `probe_matches()` with `--probe` (not under `--dry-run`); `--dry-run` runs no subprocess at all.
 - `browse` is a zero-LLM, read-only enumeration: it only calls `list_entities()` / `graph_stats()` (`GET /v1/memory/entities`, `GET /v1/memory/stats`), never `complete()`, never sends `X-Strand-Allow-Private`, and is never `quiet`. Filtering, sorting and pagination are done by Strand via query parameters (client-side only validation). Invalid arguments raise `invalid_argument`.
 - The `/v1/memory/entities` and `/v1/memory/stats` wire shapes follow Strand's schema but are only covered by mocked-transport tests; malformed payloads are normalised (empty page / zeros), never raised, unless the body is not a JSON object (`strand_upstream`).
@@ -113,6 +114,10 @@
 #### Dependency & surface discipline
 * Core runtime dependency remains `httpx` alone. Prefer standard Linux/Wayland primitives (`wl-paste`, `systemd`) when adequate; build custom components only when they meaningfully improve safety, speed, or UX.
 * Any heavier UI or media dependencies (e.g., QML/PySide6) must live under `[project.optional-dependencies]` with automatic fallback to `stdout`.
+* `PySide6` is declared only as `ui = ["PySide6>=6.7"]`. Nothing outside `src/strand_splice/ui/` may import Qt, and `strand` run without it must print an install hint instead of a traceback; `splice` never needs it.
+* Alerts: `react` toasts only when `signal` is true (never on `[NO_SIGNAL]`, never on errors); the pulse watch toasts only newly appearing anomalies. Both stay ephemeral (`react` passes `distill=False`) and the timer is event-driven (`QTimer`, no polling loop).
+* Single instance via `QLocalServer`/`QLocalSocket` (`strand-ui-<uid>`); with a tray, close hides the window, without one close quits. `--dry-run`/`--json`/`--model` stay on `SpliceContext`, never in splice argv.
+* The `strand` window is a black-box consumer like any splice: only `strand_splice.core` calls, no `strand` imports, no reads of Strand's config or database; all blocking calls stay off the Qt main thread.
 
 #### Persona & composability rules
 * **Single-purpose & stateless:** Splices hold no local database or state; each splice performs one atomic operation so a higher-level Persona can compose them freely.

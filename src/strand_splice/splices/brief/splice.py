@@ -72,7 +72,7 @@ def render_context(
 
 class Splice(BaseSplice):
     name = "brief"
-    description = "Situational briefing synthesised from memory graph, recent episodes and host state"
+    description = "Situational status report from memory, recent episodes and your host"
     intent = "read"
 
     def configure_parser(self, parser: argparse.ArgumentParser) -> None:

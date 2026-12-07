@@ -32,7 +32,7 @@ def format_episode(episode: EpisodeRow) -> str:
 
 class Splice(BaseSplice):
     name = "recall"
-    description = "Search episodic memory and the recent timeline without calling an LLM"
+    description = "Search past episodes and the recent timeline in Strand memory"
     intent = "read"
 
     def configure_parser(self, parser: argparse.ArgumentParser) -> None:
