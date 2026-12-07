@@ -269,6 +269,13 @@ call runs on a daemon worker thread and returns to the Qt thread through one que
 - The global hotkey is a desktop-environment binding to `strand --trigger react` (Wayland offers no portable global grab).
 - Packaging: `packaging/desktop/strand.desktop`, `packaging/icons/strand.svg`.
 
+### Suite installer (`scripts/install.sh`, `scripts/uninstall.sh`)
+
+Shell-only, per-user, idempotent, root-refusing (exit 1) orchestration; no Python imports, so the black-box boundary with `strand` is untouched.
+- `install.sh [--editable] [--core-dir PATH] [--skip-core] [--autostart]`: checks Python >= 3.11 and `pipx`; unless `--skip-core`, finds Strand Core (`--core-dir`, sibling `../strand`, else a temporary clone removed by an `EXIT` trap) and runs its `scripts/install.sh` (forwarding `--editable`);
+  then `UV_VENV_CLEAR=1 pipx install --force [--editable] '.[ui]'`; installs `strand.desktop` and `strand.svg` under `~/.local/share`, optionally `~/.config/autostart/strand.desktop` with `Exec=strand --minimized`; refreshes desktop/icon/KDE caches (errors ignored).
+- `uninstall.sh [--purge] [--keep-core] [--core-dir PATH]`: stops `strand_splice.ui.app` / `strand` processes, `pipx uninstall strand-splice`, removes launcher, autostart entry and icon (icon kept with `--keep-core`), delegates to Strand Core's `scripts/uninstall.sh` (fallback: stop `strand.service`, `pipx uninstall strand`, remove `strand-workbench.desktop`, wipe Strand dirs only with `--purge`), removes `~/.config/strand-splice` only with `--purge`, refreshes caches.
+
 ## Black-box boundary
 
 strand-splice never reads Strand's config (`~/.config/strand/config.json`) or

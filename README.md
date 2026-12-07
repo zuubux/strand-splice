@@ -12,6 +12,23 @@ memory) and **`dossier`** (zero-LLM lookup of matching entities in memory) and *
 
 ## Install
 
+### Strand suite (recommended)
+
+```sh
+./scripts/install.sh               # strand-core, strand-workbench, strand (tray UI) and splice, via pipx
+./scripts/install.sh --editable    # developer mode: both repos installed editable
+./scripts/install.sh --autostart   # also start `strand --minimized` on desktop login
+./scripts/uninstall.sh             # tear the whole suite down (add --purge to delete config/data/caches)
+```
+
+`install.sh` refuses to run as root, needs Python >= 3.11 and `pipx`, and is idempotent. It locates Strand Core (`--core-dir PATH`, else the sibling `../strand`,
+else a temporary clone of `https://github.com/zuubux/strand.git`), runs its installer, then installs `strand-splice[ui]` with pipx and the desktop launcher and icon.
+`--skip-core` installs only strand-splice. An `--editable` install needs a persistent Strand checkout (`--core-dir` or `../strand`).
+`uninstall.sh` accepts `--purge`, `--keep-core` and `--core-dir PATH`; it stops the tray, removes strand-splice, the launcher, autostart entry and icon, delegates to Strand Core's uninstaller
+(or a built-in fallback without a checkout), and preserves `~/.config/strand-splice` unless `--purge` is given.
+
+### Development install
+
 ```sh
 python -m venv .venv && . .venv/bin/activate
 pip install -e '.[dev]'
@@ -320,6 +337,8 @@ strand --trigger react  # run `react` once: forwarded to the running instance, e
 install -Dm644 packaging/desktop/strand.desktop ~/.local/share/applications/strand.desktop
 install -Dm644 packaging/icons/strand.svg ~/.local/share/icons/hicolor/scalable/apps/strand.svg
 ```
+
+`./scripts/install.sh` does this for you (and `--autostart` writes `~/.config/autostart/strand.desktop` with `Exec=strand --minimized`).
 
 Tests: `QT_QPA_PLATFORM=offscreen pytest -W error` (the UI tests skip if PySide6 is absent).
 
