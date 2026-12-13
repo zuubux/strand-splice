@@ -138,7 +138,7 @@ def test_full_collection(host, capsys):
     ]
     assert ["systemctl", "--user", "--failed", "--no-legend", "--plain"] in host.calls
     assert ["podman", "ps", "-a", "--format", "json"] in host.calls
-    assert ["git", "status", "--porcelain=v1", "-b"] in host.calls
+    assert ["git", "-c", "core.fsmonitor=false", "status", "--porcelain=v1", "-b"] in host.calls
     assert host.requests == []
     for needle in ("Resources:", "Services:", "Containers:", "Workspace:", "Anomalies:", "foo.service"):
         assert needle in out["text"]

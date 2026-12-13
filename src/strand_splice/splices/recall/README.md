@@ -6,7 +6,7 @@ Search Strand's episodic memory (the session timeline). No LLM is called and not
 ```sh
 splice recall                                   # 20 most recent episodes
 splice recall --days 7 --compact                # last week, one line each
-splice recall --query firmware --entity Nic
+splice recall --query firmware --entity Alice
 splice recall --limit 50 --offset 50
 splice --json recall --dry-run                  # no Strand call
 ```
@@ -30,7 +30,7 @@ Global flags (`--json`, `--surface`, `--dry-run`) work as usual.
 Default: one block per episode, plus `Showing A-B of TOTAL` when more rows exist:
 
 ```
-[2026-03-04 10:15] (sess-a) Keychron K2 Pro [system], Nic
+[2026-03-04 10:15] (sess-a) Keychron K2 Pro [system], Alice
   Debugged the Keychron firmware.
 
 [2026-03-01 08:00]
@@ -40,7 +40,7 @@ Default: one block per episode, plus `Showing A-B of TOTAL` when more rows exist
 `--compact`:
 
 ```
-2026-03-04 — Debugged the Keychron firmware. (Keychron K2 Pro, Nic)
+2026-03-04 — Debugged the Keychron firmware. (Keychron K2 Pro, Alice)
 2026-03-01 — Older note.
 ```
 

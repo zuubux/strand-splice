@@ -9,6 +9,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import threading
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass
@@ -75,12 +76,48 @@ class _EmptyCapture(CaptureError):
     code = "empty_input"
 
 
+def _decode(data: object) -> str:
+    """Subprocess output as text; invalid UTF-8 becomes U+FFFD, never an exception."""
+    if isinstance(data, bytes):
+        return data.decode("utf-8", errors="replace")
+    return data if isinstance(data, str) else ""
+
+
+def _read_bounded(argv: list[str], limit: int, timeout: float) -> tuple[int, bytes]:
+    """Run `argv`, reading at most `limit + 1` bytes of stdout. If more than `limit`
+    bytes arrive the child is killed and `image_too_large` is raised, so an oversized
+    stream is never buffered in full. Returns (returncode, stdout)."""
+    proc = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    timed_out = threading.Event()
+
+    def expire() -> None:
+        timed_out.set()
+        proc.kill()
+
+    timer = threading.Timer(timeout, expire)
+    timer.start()
+    try:
+        data = proc.stdout.read(limit + 1) if proc.stdout is not None else b""
+        if len(data) > limit:
+            raise _too_large()
+        proc.wait()
+        if timed_out.is_set():
+            raise subprocess.TimeoutExpired(argv, timeout)
+        return proc.returncode, data
+    finally:
+        timer.cancel()
+        if proc.poll() is None:
+            proc.kill()
+        if proc.stdout is not None:
+            proc.stdout.close()
+        proc.wait()
+
+
 def _list_types(extra: list[str], what: str) -> list[str]:
     try:
         proc = subprocess.run(
             ["wl-paste", *extra, "--list-types"],
             capture_output=True,
-            text=True,
             timeout=5,
             check=False,
         )
@@ -88,7 +125,7 @@ def _list_types(extra: list[str], what: str) -> list[str]:
         raise CaptureError(f"wl-paste failed: {exc}", "capture_failed") from exc
     if proc.returncode != 0:
         raise _EmptyCapture(f"The {what} is empty or unavailable")
-    return [t.strip() for t in proc.stdout.splitlines() if t.strip()]
+    return [t.strip() for t in _decode(proc.stdout).splitlines() if t.strip()]
 
 
 _IMAGE_PREFERENCE = ("image/png", "image/jpeg", "image/webp", "image/tiff", "image/bmp")
@@ -119,19 +156,12 @@ def _ocr_image(extra: list[str], mime: str, max_chars: int) -> str:
     """OCR the clipboard image with the `tesseract` CLI. Returns normalised,
     clamped text, or "" on any failure."""
     try:
-        img = subprocess.run(
-            ["wl-paste", *extra, "--type", mime],
-            capture_output=True,
-            timeout=5,
-            check=False,
-        )
-        if img.returncode != 0 or not img.stdout:
+        rc, img = _read_bounded(["wl-paste", *extra, "--type", mime], MAX_IMAGE_BYTES, 5)
+        if rc != 0 or not img:
             return ""
-        if len(img.stdout) > MAX_IMAGE_BYTES:
-            raise _too_large()
         ocr = subprocess.run(
             ["tesseract", "stdin", "stdout", "quiet"],
-            input=img.stdout,
+            input=img,
             capture_output=True,
             timeout=10,
             check=False,
@@ -171,7 +201,6 @@ def _uri_list_image(extra: list[str]) -> tuple[Path, str] | None:
         proc = subprocess.run(
             ["wl-paste", *extra, "--type", "text/uri-list"],
             capture_output=True,
-            text=True,
             timeout=5,
             check=False,
         )
@@ -179,7 +208,7 @@ def _uri_list_image(extra: list[str]) -> tuple[Path, str] | None:
         return None
     if proc.returncode != 0:
         return None
-    for line in proc.stdout.splitlines():
+    for line in _decode(proc.stdout).splitlines():
         line = line.strip()
         if not line or line.startswith("#"):
             continue
@@ -259,15 +288,15 @@ def _read_wl(
         proc = subprocess.run(
             ["wl-paste", *extra, "--no-newline"],
             capture_output=True,
-            text=True,
             timeout=5,
             check=False,
         )
     except (OSError, subprocess.SubprocessError) as exc:
         raise CaptureError(f"wl-paste failed: {exc}", "capture_failed") from exc
-    if proc.returncode != 0 or not proc.stdout.strip():
+    text = _decode(proc.stdout)
+    if proc.returncode != 0 or not text.strip():
         raise _EmptyCapture(f"The {what} is empty or unavailable")
-    return CaptureResult(text=proc.stdout, source=source)
+    return CaptureResult(text=text, source=source)
 
 
 def from_primary() -> str:
@@ -298,12 +327,31 @@ def add_input_arguments(parser: argparse.ArgumentParser) -> None:
     )
 
 
+def frame_untrusted(text: str, tag: str = "untrusted_capture") -> str:
+    """Wrap captured text in `<tag>` delimiters; any opening/closing spelling of the
+    tag inside the text (any case, inner spaces, attributes) is defanged."""
+    safe = re.sub(rf"<\s*(/?)\s*{re.escape(tag)}", rf"<\1{tag}_", text, flags=re.I)
+    return f"<{tag}>\n{safe}\n</{tag}>"
+
+
 def normalize(text: str, max_chars: int = DEFAULT_MAX_CHARS) -> str:
     """Strip trailing whitespace per line, collapse runs of blank lines to one,
     trim the ends and clamp to `max_chars`, so an accidental full-page selection
     cannot overwhelm probe() or completions."""
-    text = re.sub(r"[ \t\r\f\v]+(?=\n|$)", "", text)
-    text = re.sub(r"\n{3,}", "\n\n", text).strip()
+    # Linear: split on newlines and rstrip each line (a regex with a trailing
+    # lookahead is quadratic on long whitespace runs).
+    lines = [line.rstrip(" \t\r\f\v") for line in text.split("\n")]
+    out: list[str] = []
+    blanks = 0
+    for line in lines:
+        if line:
+            blanks = 0
+        else:
+            blanks += 1
+            if blanks > 1:
+                continue
+        out.append(line)
+    text = "\n".join(out).strip()
     if max_chars > 0 and len(text) > max_chars:
         text = text[:max_chars].rstrip()
     return text

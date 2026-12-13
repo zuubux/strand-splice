@@ -20,7 +20,7 @@ from strand_splice.splices.browse import Splice
 ENTITIES = [
     {"id": 1, "name": "Keychron K2 Pro", "archetype": "system", "summary": "Wireless\nkeyboard.",
      "confidence": 0.6, "origin": "chat", "updated_at": "2026-01-02T00:00:00Z", "edge_count": 2},
-    {"id": "e2", "name": "Nic", "archetype": "person", "summary": None,
+    {"id": "e2", "name": "Alice", "archetype": "person", "summary": None,
      "confidence": None, "origin": None, "updated_at": None, "edge_count": 1},
 ]
 STATS = {"entities": 12, "edges": 30, "episodes": 4, "by_archetype": {"person": 3, "system": 9}}
@@ -219,7 +219,7 @@ def test_listing_text_and_json(env, capsys):
     assert code == 0 and out["ok"] is True
     assert out["text"] == (
         "Keychron K2 Pro [system] (conf 0.60, 2 edges) \u2014 Wireless keyboard.\n"
-        "Nic [person] (1 edge)"
+        "Alice [person] (1 edge)"
     )
     assert BASELINE <= set(out) and EXTRA <= set(out)
     assert out["intent"] == "read" and out["input_source"] == "none" and out["snippet"] == ""

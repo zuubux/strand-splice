@@ -186,7 +186,7 @@ RICH = [
         "summary": "Wireless mechanical keyboard.", "confidence": 0.85,
         "edges": [
             {"relation": "uses", "source": 1, "target": "Gateron switches", "weight": 2, "confidence": 0.7},
-            {"relation": "owned_by", "source": "Nic", "target": 1},
+            {"relation": "owned_by", "source": "Alice", "target": 1},
             {"relation": "bad"}, "junk",
         ],
     },
@@ -202,7 +202,7 @@ def test_full_output_shows_summary_and_directional_edges(env, capsys):
         "Keychron K2 Pro [system] (0.90) conf 0.85\n"
         "  Wireless mechanical keyboard.\n"
         "  -> uses: Gateron switches (weight 2.00, conf 0.70)\n"
-        "  <- owned_by: Nic\n"
+        "  <- owned_by: Alice\n"
         "\n"
         "Gateron switches"
     )
@@ -228,7 +228,7 @@ def test_json_preserves_graph_context(env, capsys):
         assert m["summary"] == "Wireless mechanical keyboard." and m["confidence"] == 0.85
         assert m["edges"] == [
             {"relation": "uses", "source": 1, "target": "Gateron switches", "weight": 2.0, "confidence": 0.7},
-            {"relation": "owned_by", "source": "Nic", "target": 1, "weight": None, "confidence": None},
+            {"relation": "owned_by", "source": "Alice", "target": 1, "weight": None, "confidence": None},
         ]
         assert out["matches"][1]["edges"] == []
 
@@ -259,9 +259,9 @@ def test_dry_run_reports_compact(env, capsys):
 def test_wire_format_edges_omit_the_matched_entity(env, capsys):
     env["matches"] = [{
         "id": 1, "name": "Alpha", "edges": [
-            {"relation": "owned_by", "source": "Nic", "target": None, "weight": 1},
+            {"relation": "owned_by", "source": "Alice", "target": None, "weight": 1},
             {"relation": "uses", "source": None, "target": "Gateron", "confidence": 0.5},
-            {"relation": "in", "source": "Nic"},
+            {"relation": "in", "source": "Alice"},
             {"relation": "has", "target": "Cap"},
             {"relation": "knows", "source": "Beta", "target": "Gamma"},
             {"relation": "by_id", "source": "Beta", "target": 1},
@@ -272,9 +272,9 @@ def test_wire_format_edges_omit_the_matched_entity(env, capsys):
     assert code == 0
     assert out["text"].splitlines() == [
         "Alpha",
-        "  <- owned_by: Nic (weight 1.00)",
+        "  <- owned_by: Alice (weight 1.00)",
         "  -> uses: Gateron (conf 0.50)",
-        "  <- in: Nic",
+        "  <- in: Alice",
         "  -> has: Cap",
         "  Beta -[knows]-> Gamma",
         "  <- by_id: Beta",

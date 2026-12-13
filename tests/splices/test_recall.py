@@ -16,7 +16,7 @@ EPISODES = [
     {"id": 1, "timestamp": "2026-03-04T10:15:00Z", "created_at": "2026-03-04T10:16:00Z",
      "session_id": "sess-a", "narrative": "Debugged the\nKeychron firmware.",
      "entities": [{"id": 7, "name": "Keychron K2 Pro", "archetype": "system"},
-                  {"id": "e2", "name": "Nic", "archetype": None}],
+                  {"id": "e2", "name": "Alice", "archetype": None}],
      "compacted": False},
     {"id": 2, "timestamp": None, "created_at": "2026-03-01T08:00:00Z",
      "session_id": None, "narrative": "Older note.", "entities": [], "compacted": True},
@@ -82,7 +82,7 @@ def test_default_listing_text_and_json(env, capsys):
     code, out = json_run(["recall"], capsys)
     assert code == 0 and out["ok"] is True
     assert out["text"] == (
-        "[2026-03-04 10:15] (sess-a) Keychron K2 Pro [system], Nic\n"
+        "[2026-03-04 10:15] (sess-a) Keychron K2 Pro [system], Alice\n"
         "  Debugged the Keychron firmware.\n"
         "\n"
         "[2026-03-01 08:00]\n"
@@ -128,7 +128,7 @@ def test_compact_format(env, capsys):
     code, out = json_run(["recall", "--compact"], capsys)
     assert code == 0 and out["compact"] is True
     assert out["text"] == (
-        "2026-03-04 \u2014 Debugged the Keychron firmware. (Keychron K2 Pro, Nic)\n"
+        "2026-03-04 \u2014 Debugged the Keychron firmware. (Keychron K2 Pro, Alice)\n"
         "2026-03-01 \u2014 Older note."
     )
     assert len(out["matches"]) == 2

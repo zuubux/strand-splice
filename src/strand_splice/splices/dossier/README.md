@@ -53,7 +53,7 @@ back to `source -[relation]-> target`:
 Keychron K2 Pro [system] (0.90) conf 0.85
   Wireless mechanical keyboard.
   -> uses: Gateron switches (weight 2.00, conf 0.70)
-  <- owned_by: Nic
+  <- owned_by: Alice
 
 Gateron switches
 ```

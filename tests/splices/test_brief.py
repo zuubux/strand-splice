@@ -13,7 +13,7 @@ from strand_splice.core import host as collectors
 ENTITIES = [
     {"id": 1, "name": "Keychron K2 Pro", "archetype": "system", "summary": "Keyboard",
      "confidence": 0.9, "origin": None, "updated_at": None, "edge_count": 2},
-    {"id": 2, "name": "Nic", "archetype": "person", "summary": None,
+    {"id": 2, "name": "Alice", "archetype": "person", "summary": None,
      "confidence": None, "origin": None, "updated_at": None, "edge_count": 0},
 ]
 EPISODES = [
@@ -165,7 +165,7 @@ def test_no_llm(env, capsys):
 def test_no_llm_compact_plain_text(env, capsys):
     assert cli.main(["brief", "--no-llm", "--compact"], splices={"brief": Splice()}) == 0
     out = capsys.readouterr().out
-    assert "Active entities: Keychron K2 Pro; Nic" in out
+    assert "Active entities: Keychron K2 Pro; Alice" in out
     assert "/v1/chat/completions" not in paths(env)
 
 

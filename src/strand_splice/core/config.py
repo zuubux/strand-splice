@@ -136,6 +136,25 @@ def load_config(env: Mapping[str, str] | None = None) -> Config:
     return _build_config(env, _load_json(splice_config_path()))
 
 
+def _backup_if_malformed(target: Path) -> None:
+    """If `target` exists but is not a valid JSON object, keep a `.bak` copy (0600)
+    so the rewrite cannot silently destroy the user's hand edits."""
+    try:
+        raw = target.read_bytes()
+    except OSError:
+        return
+    try:
+        ok = isinstance(json.loads(raw.decode("utf-8")), dict)
+    except ValueError:
+        ok = False
+    if ok:
+        return
+    backup = target.with_name(target.name + ".bak")
+    fd = os.open(backup, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "wb") as fh:
+        fh.write(raw)
+
+
 def set_splice_enabled(name: str, enabled: bool, *, path: Path | None = None) -> Config:
     """Persist a splice's enabled state in `config.json` (default
     `~/.config/strand-splice/config.json`) and return the reloaded `Config`.
@@ -147,6 +166,7 @@ def set_splice_enabled(name: str, enabled: bool, *, path: Path | None = None) ->
         raise ValueError("splice name must be a non-empty string")
     target = Path(path) if path is not None else splice_config_path()
     data = _load_json(target)
+    _backup_if_malformed(target)
     disabled = set(_disabled_set(data))
     if enabled:
         disabled.discard(key)

@@ -16,7 +16,7 @@ EPISODES = [
     {"id": 1, "timestamp": "2026-03-04T10:15:00Z", "created_at": "2026-03-04T10:16:00Z",
      "session_id": "sess-a", "narrative": "Debugged the\nKeychron firmware.",
      "entities": [{"id": 7, "name": "Keychron K2 Pro", "archetype": "system"},
-                  {"id": "e2", "name": "Nic", "archetype": None}],
+                  {"id": "e2", "name": "Alice", "archetype": None}],
      "compacted": False},
     {"id": 2, "timestamp": None, "created_at": "2026-03-01T08:00:00Z",
      "session_id": None, "narrative": "Older note.", "entities": [], "compacted": True},
@@ -41,12 +41,12 @@ def test_list_episodes_request_and_parsing():
         return httpx.Response(200, json={"episodes": EPISODES, "count": 2, "total": 9})
 
     listing = client_for(handler, api_key="tok").list_episodes(
-        query="firmware", entity="Nic", since_days=7, limit=5, offset=10
+        query="firmware", entity="Alice", since_days=7, limit=5, offset=10
     )
     req = seen["req"]
     assert req.method == "GET" and req.url.path == "/v1/memory/episodes"
     assert dict(req.url.params) == {
-        "limit": "5", "offset": "10", "query": "firmware", "entity": "Nic", "since_days": "7",
+        "limit": "5", "offset": "10", "query": "firmware", "entity": "Alice", "since_days": "7",
     }
     assert req.headers["authorization"] == "Bearer tok"
     assert "x-strand-allow-private" not in req.headers

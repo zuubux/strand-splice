@@ -1,5 +1,6 @@
 """Safety net: no test may ever spawn the host's `notify-send`."""
 
+import io
 import subprocess
 
 import pytest
@@ -27,3 +28,27 @@ def never_spawn_notify_send(monkeypatch):
 
     monkeypatch.setattr(subprocess, "run", guarded_run)
     monkeypatch.setattr(subprocess, "Popen", GuardedPopen)
+
+
+class _FakeProc:
+    """Popen stand-in whose stdout comes from the (patched) `subprocess.run`."""
+
+    def __init__(self, argv, **kw):
+        done = subprocess.run(argv)
+        self.stdout = io.BytesIO(done.stdout or b"")
+        self.returncode = done.returncode
+
+    def poll(self):
+        return self.returncode
+
+    def wait(self, timeout=None):
+        return self.returncode
+
+    def kill(self):
+        pass
+
+
+@pytest.fixture
+def popen_via_run(monkeypatch):
+    """Route bounded `Popen` reads through a test's patched `subprocess.run`."""
+    monkeypatch.setattr(subprocess, "Popen", _FakeProc)

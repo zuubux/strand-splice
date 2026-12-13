@@ -25,7 +25,7 @@ Every discovered splice is a plugin tile in the `strand` desktop control deck (I
 | `description` | Plain-English summary of ~45-75 characters with no CLI flag syntax, so it reads cleanly inside a 2-line tile (longer text is elided). |
 
 Example: `description = "Check this machine's services, containers, disks and git state"`.
-`tests/ui/test_bridge.py` checks the length and flag-free rules for the shipped splices.
+`tests/test_tile_contract.py` checks the length and flag-free rules for the shipped splices.
 
 Optional: set `quiet=True` on the result to skip stdout prose (`--json` still prints it).
 See `../react/` for a full example.

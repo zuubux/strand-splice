@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import dataclasses
 import importlib
+import logging
 import pkgutil
 import sys
 from types import ModuleType
@@ -16,6 +17,8 @@ from .core.config import load_config
 from .core.contract import BaseSplice, SpliceContext, SpliceResult
 from .core.strand_client import StrandClient, StrandError
 from .core.surface import emit
+
+logger = logging.getLogger(__name__)
 
 
 def discover_splices(package: ModuleType | str = "strand_splice.splices") -> dict[str, BaseSplice]:
@@ -33,7 +36,11 @@ def discover_splices(package: ModuleType | str = "strand_splice.splices") -> dic
         cls = getattr(mod, "Splice", None)
         if cls is None:
             continue
-        inst = cls()
+        try:
+            inst = cls()
+        except Exception as exc:  # one broken splice must not hide the rest
+            logger.warning("splice: skipping '%s': %s", info.name, exc)
+            continue
         found[getattr(inst, "name", info.name)] = inst
     return found
 
@@ -107,12 +114,19 @@ def main(argv: Sequence[str] | None = None, splices: dict[str, BaseSplice] | Non
     config = load_config()
     if args.model:
         config = dataclasses.replace(config, model=args.model)
+    shared: list[StrandClient] = []
+
+    def client_factory() -> StrandClient:
+        if not shared:
+            shared.append(StrandClient(config))
+        return shared[0]
+
     ctx = SpliceContext(
         config=config,
         dry_run=args.dry_run,
         json_output=args.json,
         surface=args.surface,
-        client_factory=lambda: StrandClient(config),
+        client_factory=client_factory,
     )
     try:
         if args.splice_name == LIST_COMMAND:
@@ -134,6 +148,9 @@ def main(argv: Sequence[str] | None = None, splices: dict[str, BaseSplice] | Non
         )
     except KeyboardInterrupt:
         return 130
+    finally:
+        for client in shared:
+            client.close()
     if not result.ok:
         print(result.text, file=sys.stderr)
         if args.json:

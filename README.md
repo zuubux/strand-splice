@@ -5,27 +5,35 @@ Strand daemon. strand-splice is a pure black-box consumer of Strand's UNIX socke
 API: it never imports Strand code and never reads Strand's config files or
 database. Each splice captures some input (text, stdin, the
 Wayland selection or clipboard), asks Strand for a completion, and delivers the
-result on stdout (plain text, or structured `--json`). Desktop notifications belong to the higher-level Bridge/HUD consumer, not to the splices.
+result on stdout (plain text, or structured `--json`). Desktop notifications, the tray and the Splices control deck belong to the `strand` desktop app in [`~/Projects/strand`](https://example.com/your-org/strand), not to this package.
 
 Shipped splices: **`react`** (cross-reference highlighted text against Strand's
 memory) and **`dossier`** (zero-LLM lookup of matching entities in memory) and **`browse`** (zero-LLM enumeration of memory entities and graph stats) and **`pulse`** (zero-LLM host/workstation telemetry) and **`recall`** (zero-LLM episodic & timeline search) and **`brief`** (ephemeral-LLM situational briefing over graph, episodes and host state). `_template` is a copy-paste starter for new ones.
+
+`strand-splice` is a lean, headless plugin and orchestration library: the `splice` CLI plus `strand_splice.core` (`SpliceOrchestrator`, `discover_splices`, `set_splice_enabled`, `StrandClient`). It has no GUI/Qt code. The `strand` desktop/tray app (the sole visible launcher, with a Splices tab to enable/disable and run splices) lives in `~/Projects/strand` and consumes this library.
 
 ## Install
 
 ### Strand suite (recommended)
 
+The suite installer lives in the `strand` repository (`~/Projects/strand`). It installs `strand-core` (daemon and CLI), the `strand` desktop/tray app and this package (headless, with the `splice` CLI and `strand_splice.core`):
+
 ```sh
-./scripts/install.sh               # strand-core, strand-workbench, strand (tray UI) and splice, via pipx
-./scripts/install.sh --editable    # developer mode: both repos installed editable
-./scripts/install.sh --autostart   # also start `strand --minimized` on desktop login
-./scripts/uninstall.sh             # tear the whole suite down (add --purge to delete config/data/caches)
+cd ~/Projects/strand
+./scripts/install.sh --splice-dir ~/Projects/strand-splice   # or rely on the sibling ../strand-splice
+./scripts/uninstall.sh                                       # add --purge to delete config/data/caches, including ~/.config/strand-splice
 ```
 
-`install.sh` refuses to run as root, needs Python >= 3.11 and `pipx`, and is idempotent. It locates Strand Core (`--core-dir PATH`, else the sibling `../strand`,
-else a temporary clone of `https://github.com/zuubux/strand.git`), runs its installer, then installs `strand-splice[ui]` with pipx and the desktop launcher and icon.
-`--skip-core` installs only strand-splice. An `--editable` install needs a persistent Strand checkout (`--core-dir` or `../strand`).
-`uninstall.sh` accepts `--purge`, `--keep-core` and `--core-dir PATH`; it stops the tray, removes strand-splice, the launcher, autostart entry and icon, delegates to Strand Core's uninstaller
-(or a built-in fallback without a checkout), and preserves `~/.config/strand-splice` unless `--purge` is given.
+This repository no longer ships `strand.desktop`, a `strand` entrypoint, a tray or a `[ui]` extra; see `~/Projects/strand` for the desktop app.
+
+### Standalone CLI
+
+```sh
+./scripts/install.sh              # pipx install --force .  (add --editable for development)
+./scripts/uninstall.sh            # pipx uninstall strand-splice (add --purge to delete ~/.config/strand-splice)
+```
+
+This provides the `splice` command only (run `splice --help`). The `strand` desktop app and Strand Core are installed from `~/Projects/strand`.
 
 ### Development install
 
@@ -36,7 +44,7 @@ splice --help
 pytest
 ```
 
-Requires Python >= 3.11. The only runtime dependency is `httpx`. The desktop window is an optional extra: `pip install -e '.[ui]'` (adds `PySide6>=6.7`).
+Requires Python >= 3.11. The only runtime dependency is `httpx`.
 Optional system tools: `wl-paste` (wl-clipboard) for `--primary` / `--selection` / `--clipboard`
 (it first runs `wl-paste --list-types`; an image-only clipboard/selection is rejected with
 "Clipboard contains an image, not text" rather than reading stale text),
@@ -107,7 +115,7 @@ Python callers use `Config.is_splice_enabled(name)` and `set_splice_enabled(name
 Results go to stdout: plain `text`, or one JSON object with `--json` (the contract is unchanged:
 `ok`, `title`, `text` plus the splice's `data` keys; errors add `error_code`). `strand-splice` never
 invokes `notify-send` and shows no desktop toasts, including on errors (stderr + exit code 1, or the JSON
-error payload). Desktop notifications are not a splice concern: they belong to the `strand` desktop app (`StrandBridge`, ORCH-2b).
+error payload). Desktop notifications are not a splice concern: they belong to the `strand` desktop app in `~/Projects/strand` (`src/strand/ui/`).
 A splice may set `SpliceResult.quiet` to suppress stdout *prose*; `--json` always prints.
 
 ## Splices
@@ -155,7 +163,7 @@ full-page selection cannot overwhelm the probe or completion.
 Command or Script. Command: `splice react --selection` (use the full path to
 `.venv/bin/splice` if not on PATH), then assign a key, e.g. Meta+Shift+R.
 Highlight text, press the key; the selection is read without copying. The shortcut itself shows no
-toast: surfacing the result on the desktop is up to the Bridge/HUD consumer.
+toast: surfacing the result on the desktop is up to the `strand` desktop app (`strand --trigger react`).
 See `src/strand_splice/splices/react/README.md`.
 
 ### `dossier`
@@ -235,7 +243,7 @@ exist; `--compact` gives one `YYYY-MM-DD — narrative (Entity1, Entity2)` line 
 ```sh
 splice recall                                   # 20 most recent episodes
 splice recall --days 7 --compact                # last week, one line each
-splice recall --query keyboard --entity Nic     # narrative keyword + linked entity (name, alias or ID)
+splice recall --query keyboard --entity Alice     # narrative keyword + linked entity (name, alias or ID)
 splice recall --limit 50 --offset 50
 splice --json recall --dry-run                  # no Strand call
 ```
@@ -286,7 +294,7 @@ All three are read-only and tolerant of malformed payloads.
 
 ## Orchestration (Persona consumer)
 
-`strand_splice.core` exports `SpliceOrchestrator`, `SpliceOutcome` and `TriageReport` for Python consumers (e.g. the `strand` desktop window). Splices are discovered with
+`strand_splice.core` exports `SpliceOrchestrator`, `SpliceOutcome` and `TriageReport` for Python consumers (e.g. the `strand` desktop app in `~/Projects/strand`, from `src/strand/ui/` only). Splices are discovered with
 `discover_splices()` and run in-process (no subprocesses); structured `SpliceResult.data` is chained, never prose.
 
 ```python
@@ -303,44 +311,21 @@ Bad flags or `--help` give `error_code` `invalid_argument`, an unknown splice `u
 `triage_host()` runs `pulse`, then (for up to 5 failed units, exited containers or full disks) `dossier --text <t> --compact` and `recall --query <t> --days D --limit 3 --compact` in parallel;
 with `synthesize=True` it adds a declarative remediation summary via `complete(..., distill=False)`, so triage never writes to memory. Global flags such as `--dry-run` belong on the `SpliceContext`.
 
-## Desktop interface (`strand`)
+## Desktop app (`strand`, lives in `~/Projects/strand`)
+
+The desktop/tray UI formerly shipped here (ORCH-2a/2b/2c) was migrated into the unified `strand` app in `~/Projects/strand`. Install and run it from there:
 
 ```sh
-pip install -e '.[ui]'
-strand
+strand                  # desktop app (tray, STRAND CALIBRATION modal with Calibration + Splices tabs)
+strand --minimized      # start hidden in the tray
+strand --trigger react  # run `react` once (relayed to the running instance over `strand-<uid>`)
 ```
 
-One window with a status bar (Strand Core Connected/Offline, entity/edge/episode counts, Refresh, **Open Workbench** which launches `strand-workbench` if it is on `PATH`), a quick lookup field
-(Enter submits; runs `dossier` + `recall`), **Run Brief** (with a `--no-llm` toggle) and **Run Host Triage** buttons, a full-width **Installed Splices** plugin grid (a tile per splice with its `read`/`write` badge, description and an on/off switch persisted with `set_splice_enabled()`; a counter shows `6 active` or `5 of 6 active`),
-and a full-width situational feed of structured cards. All Strand calls run on worker threads. Without PySide6, `strand` prints an install hint; `splice` is unaffected.
-Disabled tiles are dimmed, so active and disabled plugins are scannable at a glance.
+The app lazily imports `strand_splice.core` (from `src/strand/ui/` only) to discover splices, toggle them with `set_splice_enabled()` and run `SpliceOrchestrator`. It owns notifications, the tray, `react` toasts and background `pulse` anomaly alerts. Without a GUI, everything above works the same through the `splice` CLI and the Python API.
 
-**Plugin tile convention:** every splice is a tile built from `name` (concise lowercase identifier), `intent` (`"read"`/`"write"` badge) and `description` (plain English, ~45-75 characters, no CLI flag syntax, so it reads cleanly in two lines).
+**Plugin tile convention** (rendered by `strand`'s Splices tab, enforced here by Qt-free tests): every splice is a tile built from `name` (concise lowercase identifier), `intent` (`"read"`/`"write"` badge) and `description` (plain English, ~45-75 characters, no CLI flag syntax, so it reads cleanly in two lines).
 
-### Tray, alerts and hotkey trigger (ORCH-2b)
-
-```sh
-strand                  # open the window (or raise the running instance)
-strand --minimized      # start hidden in the tray (alias: --tray); window shows if no tray exists
-strand --trigger react  # run `react` once: forwarded to the running instance, else run standalone + toast
-```
-
-* The tray icon (`QIcon.fromTheme("strand")`, tooltip `Strand`) toggles the window on left-click; its menu has **Open Strand**, **Run Quick Brief**, **Open Workbench** and **Quit**.
-  With a tray, closing the window hides it; without one (e.g. headless) closing quits.
-* Single instance: a `QLocalServer` named `strand-ui-<uid>` receives `show` / `trigger:react` lines from later `strand` invocations.
-* Desktop alerts are owned by `StrandBridge` (`notificationRequested(title, body, urgent)` -> `QSystemTrayIcon.showMessage`; no `notify-send`). `react` toasts only when it has a signal (`[NO_SIGNAL]` stays silent);
-  while the tray is active a `QTimer` runs `pulse` every 5 minutes and toasts only newly appearing host anomalies (an unchanged failed unit never re-notifies).
-* Global hotkey: Wayland has no portable global-shortcut API, so bind a key in your desktop environment to `strand --trigger react`.
-* Launcher and icon: `packaging/desktop/strand.desktop` and `packaging/icons/strand.svg` (kept in sync with `src/strand_splice/ui/assets/strand.svg`):
-
-```sh
-install -Dm644 packaging/desktop/strand.desktop ~/.local/share/applications/strand.desktop
-install -Dm644 packaging/icons/strand.svg ~/.local/share/icons/hicolor/scalable/apps/strand.svg
-```
-
-`./scripts/install.sh` does this for you (and `--autostart` writes `~/.config/autostart/strand.desktop` with `Exec=strand --minimized`).
-
-Tests: `QT_QPA_PLATFORM=offscreen pytest -W error` (the UI tests skip if PySide6 is absent).
+Tests here are plain offline pytest: `pytest -W error`.
 
 ## Writing a splice
 

@@ -35,13 +35,16 @@ def _run(argv: list[str]) -> str | None:
         return None
     try:
         proc = subprocess.run(
-            argv, capture_output=True, text=True, timeout=TIMEOUT, check=False
+            argv, capture_output=True, timeout=TIMEOUT, check=False
         )
     except (OSError, subprocess.SubprocessError):
         return None
     if proc.returncode != 0:
         return None
-    return proc.stdout if isinstance(proc.stdout, str) else None
+    out = proc.stdout
+    if isinstance(out, bytes):
+        return out.decode("utf-8", errors="replace")
+    return out if isinstance(out, str) else None
 
 
 def _unavailable(reason: str, **extra: Any) -> dict[str, Any]:
@@ -216,7 +219,7 @@ def collect_containers(cwd: str) -> dict[str, Any]:
 def collect_workspace(cwd: str) -> dict[str, Any]:
     if not shutil.which("git"):
         return _unavailable("git not found")
-    out = _run(["git", "status", "--porcelain=v1", "-b"])
+    out = _run(["git", "-c", "core.fsmonitor=false", "status", "--porcelain=v1", "-b"])
     if out is None:
         return _unavailable("not inside a git repository")
     lines = out.splitlines()

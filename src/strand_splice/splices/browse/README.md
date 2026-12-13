@@ -31,7 +31,7 @@ Entities, one per line (parts omitted when absent), plus `Showing A-B of TOTAL` 
 
 ```
 Keychron K2 Pro [system] (conf 0.60, 2 edges) — Wireless keyboard.
-Nic [person] (1 edge)
+Alice [person] (1 edge)
 ```
 
 Empty memory: `No entities in memory.` With `--stats`:

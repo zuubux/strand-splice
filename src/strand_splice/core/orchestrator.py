@@ -76,6 +76,7 @@ class TriageReport:
     investigations: dict[str, dict[str, SpliceOutcome]] = field(default_factory=dict)
     summary: str | None = None
     llm_used: bool = False
+    synthesis_error: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -89,6 +90,7 @@ class TriageReport:
             },
             "summary": self.summary,
             "llm_used": self.llm_used,
+            "synthesis_error": self.synthesis_error,
         }
 
 
@@ -156,10 +158,13 @@ def _clip(text: str) -> str:
     return text if len(text) <= MAX_CONTEXT_CHARS else text[:MAX_CONTEXT_CHARS] + "..."
 
 
+_FRAME_TAG = re.compile(r"<\s*(/?)\s*(triage_context|untrusted_capture)", re.IGNORECASE)
+
+
 def _defang(text: str) -> str:
-    return text.replace("<triage_context>", "&lt;triage_context&gt;").replace(
-        "</triage_context>", "&lt;/triage_context&gt;"
-    )
+    """Neutralise any opening/closing frame tag spelling (any case, inner spaces,
+    attributes) so untrusted text cannot break out of `<triage_context>`."""
+    return _FRAME_TAG.sub(lambda m: f"&lt;{m.group(1)}{m.group(2)}_", text)
 
 
 def triage_targets(pulse_data: Mapping[str, Any]) -> list[str]:
@@ -310,17 +315,25 @@ class SpliceOrchestrator:
 
             summary: str | None = None
             llm_used = False
+            synthesis_error: str | None = None
             if synthesize and anomalies and not active.dry_run:
                 context = self._triage_context(anomalies, investigations)
-                summary = active.client.complete(
-                    [{"role": "user", "content": context}],
-                    system_prompt=TRIAGE_SYSTEM_PROMPT,
-                    distill=False,
-                ).strip()
-                llm_used = True
+                try:
+                    summary = active.client.complete(
+                        [{"role": "user", "content": context}],
+                        system_prompt=TRIAGE_SYSTEM_PROMPT,
+                        distill=False,
+                    ).strip()
+                    llm_used = True
+                except Exception as exc:  # keep the gathered report
+                    synthesis_error = (
+                        str(exc) if isinstance(exc, StrandError)
+                        else f"{type(exc).__name__}: {exc}"
+                    )
             return TriageReport(
                 ok=True, anomalies=anomalies, targets=tuple(targets), pulse=pulse,
                 investigations=investigations, summary=summary, llm_used=llm_used,
+                synthesis_error=synthesis_error,
             )
 
     @staticmethod

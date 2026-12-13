@@ -114,7 +114,7 @@ def test_image_mime_preference(types, expected):
     assert capture._image_type(types) == expected
 
 
-def test_ocr_fetches_preferred_type(monkeypatch):
+def test_ocr_fetches_preferred_type(monkeypatch, popen_via_run):
     calls = []
     monkeypatch.setattr(capture.shutil, "which", lambda n: f"/usr/bin/{n}")
 
@@ -132,7 +132,7 @@ def test_ocr_fetches_preferred_type(monkeypatch):
 
 
 # ---- oversized images ----
-def test_oversized_raw_image_rejected(monkeypatch):
+def test_oversized_raw_image_rejected(monkeypatch, popen_via_run):
     monkeypatch.setattr(capture.shutil, "which", lambda n: f"/usr/bin/{n}")
     calls = []
 

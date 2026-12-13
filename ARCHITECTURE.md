@@ -1,22 +1,21 @@
 # Architecture
 
+`strand-splice` is a lean, headless plugin and orchestration library: the `splice` CLI plus `strand_splice.core` (`SpliceOrchestrator`, `discover_splices`, `set_splice_enabled`, `StrandClient`). It contains no GUI/Qt code. The unified `strand` desktop/tray app lives in `~/Projects/strand` (`src/strand/ui/`) and is the only consumer that imports `strand_splice.core` for UI purposes; this library never imports `strand` and treats Strand Core as a pure black-box UDS/HTTP service.
+
 ```
 src/strand_splice/
   cli.py              entry point `splice`; discovery, global flags, error mapping
   core/
     config.py         socket/TCP/token/model resolution (env + splice config only)
-    strand_client.py  httpx client (UDS first, TCP fallback), error classes
+    strand_client.py  httpx client (UDS first, TCP fallback); re-exports `errors` and `wire_models` names so existing imports keep working
+    errors.py         `StrandError` and subclasses (`StrandUnreachableError`, `StrandUpstreamError`, `StrandRequestError`) with stable `code`s
+    wire_models.py    frozen wire dataclasses (`ProbeMatch`, `EntityRow`, `EpisodeRow`, `GraphStats`, ...) and tolerant `_parse_*` helpers; no I/O
     capture.py        input readers returning `CaptureResult(text, source, mime_type)` (text, stdin, wl-paste primary/clipboard/`--selection-or-clipboard`; image-only offers via `--list-types` are OCRed with the `tesseract` CLI or rejected; `text/uri-list` pointing at a local image file is OCRed from the file); normalise + clamp
     surface.py        output adapter (stdout / JSON only)
     contract.py       BaseSplice ABC (`intent`), SpliceContext, SpliceResult (+ `SpliceResult.persona()`)
     host.py           host telemetry collectors (`COLLECTORS`, `anomalies_for`, `render`); the only `subprocess` user
     episodes.py       pure episode formatting (`format_time/date/compact`) shared by recall and brief
     orchestrator.py   in-process multi-splice orchestration (`SpliceOrchestrator`, `SpliceOutcome`, `TriageReport`); discovers splices, never imports from `splices/*`, no `subprocess`
-  ui/                 `strand` desktop window (optional `[ui]` extra, PySide6; ORCH-2a/2b: `app.py` tray, single-instance IPC, CLI flags; `bridge.py` alerts and pulse watch)
-    app.py            console entry `strand`; defers every Qt import, prints an install hint without PySide6
-    bridge.py         `StrandBridge` (QObject): properties/signals/slots, worker threads, structured result cards
-    qml/              main.qml (full-width control deck), Theme.qml (singleton), ConduitGlyph.qml, qmldir
-    assets/strand.svg squircle glyph / window icon
   splices/
     _template/        copy-paste starter (never loaded)
     react/            splice.py (run + quiet gate), prompt.py (prompt, NO_SIGNAL)
@@ -25,8 +24,10 @@ src/strand_splice/
     recall/           splice.py (zero-LLM episodic/timeline search via `list_episodes()`, no input capture)
     brief/            splice.py (orchestration), prompt.py (synthesis prompt; uses core/host.py and core/episodes.py, no cross-splice imports; no input capture)
     pulse/            splice.py (zero-LLM orchestration; probes and rendering come from core/host.py; no input capture)
-tests/                offline pytest suite (tests/splices/ per-splice, tests/test_orchestrator.py)
+tests/                offline, Qt-free pytest suite (tests/splices/ per-splice, tests/test_orchestrator.py; tests/test_tile_contract.py enforces tile metadata)
 ```
+
+Retired from this repo (now owned by `~/Projects/strand`): `src/strand_splice/ui/` (app, bridge, QML, assets), `packaging/` (`strand.desktop`, icon), `tests/ui/`, the `strand` console script and the `PySide6` `[ui]` extra. `splice` is the sole console script.
 
 ## Flow
 
@@ -49,7 +50,13 @@ tests/                offline pytest suite (tests/splices/ per-splice, tests/tes
 
 - Transport order: UDS (`httpx.HTTPTransport(uds=...)`, base URL `http://strand`)
   when a socket path is configured/exists, then TCP (`http://HOST:PORT`).
-  Connection-level failures on UDS fall through to TCP.
+  Only *connection-level* failures on UDS (`httpx.ConnectError`, or a missing socket file)
+  fall through to TCP. A timeout, pool timeout or mid-request failure is never replayed over
+  another transport (no POST/Bearer re-send) and surfaces as `StrandUnreachableError`.
+- One long-lived `httpx.Client` per target is shared by all (thread-pool) requests, so a
+  finished request never closes a transport sibling `gather()`/`triage_host()` requests are
+  using. `StrandClient.close()` (also a context manager) releases them; the CLI and
+  orchestrator close the shared client when a run ends.
 - `health()` -> `GET /health`, returns bool, never raises for connectivity.
 - `complete()` -> `POST /v1/chat/completions` with `stream=false`,
   `Content-Type: application/json`, `X-Session-Id: splice-<uuid hex>` (generated
@@ -89,7 +96,7 @@ tests/                offline pytest suite (tests/splices/ per-splice, tests/tes
 backwards compatibility but is deprecated: `cli.main` prints a warning to stderr and treats it as `stdout`.
 `surface.py` has no `subprocess`/`notify-send` code, and `SpliceResult` carries no notification hints
 (`timeout_ms`, `transient`, `urgency`, `icon` and the `notify_replace_id` config key were removed).
-Desktop notifications are not a splice concern: they belong to the future Bridge / Mission Control (HUD) consumer, which reads `--json`.
+Desktop notifications are not a splice concern: they belong to the `strand` desktop app (`~/Projects/strand`), which consumes `strand_splice.core` and structured results.
 
 **Errors:** in `cli.main`, a `CaptureError`/`StrandError` prints to stderr and exits 1, with no desktop
 toast. With `--json` the error payload is `{"ok": false, "title", "text", "error_code": exc.code}` on stdout.
@@ -114,6 +121,8 @@ If it is an existing local file with an image extension (`.png`, `.jpg`, `.jpeg`
 (`tesseract <path> stdout quiet`, `timeout=10`); `mime_type` is guessed from the extension
 (`image/png`, `image/jpeg`, ...). Failure, `--no-ocr`, missing tesseract or empty output raises the same
 image `CaptureError`. A uri-list that is not a local existing image file falls through to the normal text read.
+
+**Output bounds:** `wl-paste`/`systemctl` output is decoded with `errors="replace"` (never a traceback); image streams are read with `read(MAX_IMAGE_BYTES + 1)` and the child is killed as soon as the cap is exceeded; `normalize()` is linear-time. `surface.to_stdout` strips ANSI/OSC/CSI escapes and control characters from prose (`--json` text is untouched). `git status` probes run with `-c core.fsmonitor=false`.
 
 **Image hardening:** raw `wl-paste` image payloads and `text/uri-list` files are limited to `MAX_IMAGE_BYTES` (20 MiB, `image_too_large`); files are `os.stat`ed and must satisfy `stat.S_ISREG` (`capture_failed` otherwise, so FIFOs/devices are never read). `tesseract` always receives `str(path.resolve())`, so a leading `-` can never be parsed as a flag. With several `image/*` types the order is `image/png`, `image/jpeg`, `image/webp`, `image/tiff`, `image/bmp`, then the first other `image/*`.
 
@@ -211,7 +220,7 @@ with `extra` `days`, `episodes_limit`, `entities_limit`, `include_host`, `llm_us
 
 ## Orchestration layer
 
-`core/orchestrator.py` is the reusable Persona consumer (exported from `strand_splice.core`; the base for ORCH-2 Mission Control). It never
+`core/orchestrator.py` is the reusable Persona consumer (exported from `strand_splice.core`) and is the integration point used by the `strand` desktop app's Splices tab (ORCH-2, migrated to `~/Projects/strand`). It never
 hard-codes splices: `discover_splices()` (the CLI's discovery, imported lazily) finds them, so `core` has no import of `splices/*`, and splice isolation is unchanged.
 Nothing is spawned: splices run in-process.
 
@@ -224,7 +233,7 @@ Nothing is spawned: splices run in-process.
   Each branch is isolated, so one failure never affects its siblings. A shared `StrandClient` is built lazily (thread-safe) when no context is given.
 - `triage_host(*, synthesize=False, days=7.0, ctx=None) -> TriageReport`: (1) run `pulse`; (2) collect unique targets from `services.failed`, `containers.exited` and `disk <path> N% used` anomalies;
   (3) with targets (capped at 5), `gather` `dossier --text=<t> --compact` and `recall --query=<t> --days D --limit 3 --compact`; (4) with `synthesize=True`, anomalies and no `ctx.dry_run`, send the data
-  wrapped in `<triage_context>` (tags defanged, each block clipped) through `ctx.client.complete(..., distill=False)`. No anomalies: short-circuits with no further calls. A failed `pulse` gives `ok=False`.
+  wrapped in `<triage_context>` (tags defanged case-insensitively, incl. inner spaces/attributes; each block clipped) through `ctx.client.complete(..., distill=False)`. If `complete()` fails the gathered `pulse`/`investigations` are still returned (`ok=True`, `summary=None`, `llm_used=False`) with `TriageReport.synthesis_error` set (also in `to_dict()`). No anomalies: short-circuits with no further calls. A failed `pulse` gives `ok=False`.
   `TriageReport.to_dict()`: `ok`, `anomalies`, `targets`, `pulse`, `investigations` (`{target: {"dossier", "recall"}}`), `summary`, `llm_used`.
 - Without a context, `load_config()` plus a lazily created `StrandClient` are used and closed (if the client has `close()`) on exit; a caller-supplied context is never closed.
 - Module-level `run()`, `gather()` and `triage_host()` wrap a fresh orchestrator.
@@ -232,49 +241,24 @@ Nothing is spawned: splices run in-process.
 ## Splice enable/disable (`disabled_splices`)
 
 - `Config.disabled_splices: frozenset[str]` is loaded from `config.json` key `"disabled_splices"` (trimmed, lowercased; non-list values and non-string entries ignored). `Config.is_splice_enabled(name)` is the single check.
-- `set_splice_enabled(name, enabled, *, path=None) -> Config` (in `core/config.py`) writes the file atomically (temp file + `os.replace`), dir `0700` / file `0600`, preserving every other key; it is the write API for the CLI and the future ORCH-2 HUD.
+- `set_splice_enabled(name, enabled, *, path=None) -> Config` (in `core/config.py`) writes the file atomically (temp file + `os.replace`), dir `0700` / file `0600`, preserving every other key; it is the write API for the CLI and for the `strand` desktop app's Splices tab (`~/Projects/strand`).
 - `cli.main` handles the reserved `list` subcommand (`splice list [--json]`: `name`, `intent`, `enabled` per discovered splice) and, before `run()` (so before `capture()` or any Strand call), raises `CaptureError(code="splice_disabled")` for a disabled splice.
 - `SpliceOrchestrator._run` (hence `run()`, `gather()`, `triage_host()`) returns `SpliceOutcome(ok=False, error_code="splice_disabled")` without parsing arguments or executing. `triage_host()` keeps disabled `dossier`/`recall` outcomes in `investigations`; a disabled `pulse` yields `ok=False` and no synthesis.
 - `core` still never imports `splices/*`; enforcement is name-based only.
 
-## Desktop interface (`strand`, ORCH-2a/2b)
+## Consumption by the `strand` desktop app (ORCH-2, migrated)
 
-`strand = "strand_splice.ui.app:main"` opens one window (`Strand`, 760x720, minimum 560 wide). It needs the optional `ui` extra (`PySide6>=6.7`); `app.main()` checks `importlib.util.find_spec("PySide6")`
-before any Qt import and otherwise prints an install hint (`pip install 'strand-splice[ui]'`) and exits 1, so `splice` and the core never import Qt.
+The desktop interface formerly shipped here (`strand = "strand_splice.ui.app:main"`, `ui/bridge.py`, QML, tray, `QLocalServer` `strand-ui-<uid>`, `strand.desktop`, the `[ui]` extra) was migrated into `~/Projects/strand` as the unified `strand` app (ROADMAP `UNIFY-001` there). This library no longer contains or depends on Qt. What `strand` consumes, and what must stay stable here:
 
-`ui/bridge.py::StrandBridge` talks to Strand only through `strand_splice.core` (`StrandClient`, `SpliceOrchestrator`, `discover_splices`, `set_splice_enabled`, `load_config`). Every socket or orchestrator
-call runs on a daemon worker thread and returns to the Qt thread through one queued signal; a per-kind token drops results superseded by a newer request.
-
-- Status: `refreshStatus()` -> `StrandClient.health()` + `graph_stats()` -> `connected`, `statusText` (`Connected`/`Offline`), `entities`, `edges`, `episodes`, `byArchetype`.
-- Switchboard: `refreshSplices()` (synchronous, local only) lists `name`, `intent`, `description`, `enabled`; `toggleSplice(name, enabled)` persists via `set_splice_enabled()` and refreshes.
-  `spliceCount`, `activeCount` and `activeSummary` (`6 active` / `5 of 6 active`) are derived from that list and feed the Installed Splices counter badge.
-- **Plugin tile contract:** each discovered splice renders as one tile from three `BaseSplice` attributes: `name` (concise lowercase single identifier), `intent` (`"read"`/`"write"` badge) and
-  `description` (plain English, ~45-75 characters, no CLI flag syntax, readable in a 2-line tile). The tiles are data-driven from `discover_splices()`; the window never hard-codes splice names.
-- Window layout (`qml/main.qml`), top to bottom and full width: (1) status header (glyph, `Strand Core: Connected/Offline`, entity/edge/episode counters, Refresh, Open Workbench);
-  (2) `INSTALLED SPLICES` plate with the active-count badge and a `GridLayout` of tiles (2 columns, 3 from 960 px wide); each tile has the name, intent pill and a top-right switch wired to `toggleSplice()`,
-  the description below (max 2 lines), and a dimmed border/content when disabled; (3) quick lookup and actions bar (search + Enter, Lookup, `--no-llm`, Run Brief, Run Host Triage); (4) full-width situational feed.
-- Actions: `runBrief(noLlm)` = `SpliceOrchestrator().run("brief", ["--no-llm"]?)` (`--no-llm` is a splice flag; `--dry-run`/`--json`/`--model` stay on `SpliceContext`, never in argv);
-  `runHostTriage(synthesize)` = `triage_host()`; `quickLookup(query)` = `gather()` of `dossier --text=<q>` and `recall --query=<q> --days 30`. Results are published as plain dicts
-  (`briefResult`, `triageResult`, `lookupResult`, `feedKind`) of host cards, match cards and episode cards; failures become `{ok: false, error}` cards plus `message`.
-- `openWorkbench()` runs `subprocess.Popen(["strand-workbench"], start_new_session=True)`; a missing binary surfaces a `message`, never an exception.
-
-### ORCH-2b: tray, alerts and trigger
-
-- `app.py`: `QApplication` + `QSystemTrayIcon` (`QIcon.fromTheme("strand", QIcon(assets/strand.svg))`, tooltip `Strand`). `TrayController` (Qt-free, testable with fakes) owns toggle/menu/quit, `show_message()` and IPC command routing.
-  With a tray: `quitOnLastWindowClosed(False)` and `bridge.hideOnClose` makes QML `onClosing` hide the window; without one, closing quits. `aboutToQuit` -> `bridge.shutdown()`; the QML engine is deleted before exit.
-- Single instance: `InstanceServer` (`QLocalServer`, `strand-ui-<uid>`) and `send_command()` (`QLocalSocket`). Commands: `show`, `trigger:react`. `strand --trigger react` with no running instance runs `react` once, toasts, and exits.
-  `--minimized` / `--tray` starts hidden only when a tray exists.
-- `bridge.py`: `notificationRequested(title, body, urgent)`; `triggerReact()` runs `SpliceOrchestrator().run("react", [])` on a worker, emitting `("Strand: React", text, False)` and updating the feed only when `data["signal"]` is true.
-  `startPulseWatch()` / `checkPulse()`: a 5-minute `QTimer` runs `pulse`; the set of current anomalies is diffed against the previous tick so only new ones raise an urgent `Strand: Host alert` toast (resolved anomalies may notify again if they recur). Failures never toast.
-- The global hotkey is a desktop-environment binding to `strand --trigger react` (Wayland offers no portable global grab).
-- Packaging: `packaging/desktop/strand.desktop`, `packaging/icons/strand.svg`.
+- Imports, from `src/strand/ui/` only (`splices_bridge.py`, `tray.py`), lazy and graceful: `discover_splices()`, `set_splice_enabled()`, `load_config()`, `StrandClient`, `SpliceOrchestrator` (`run`, `gather`, `triage_host`).
+- **Plugin tile contract:** each discovered splice renders as one tile in `strand`'s Splices tab from three `BaseSplice` attributes: `name` (concise lowercase single identifier), `intent` (`"read"`/`"write"` badge) and `description` (plain English, ~45-75 characters, no CLI flag syntax, readable in a 2-line tile). The UI never hard-codes splice names. The metadata rules are enforced by Qt-free tests under `tests/`.
+- Actions map to orchestrator calls: brief = `SpliceOrchestrator().run("brief", ["--no-llm"]?)`, host triage = `triage_host()`, quick lookup = `gather()` of `dossier --text=<q>` and `recall --query=<q> --days 30`, hotkey/tray trigger = `run("react", [])`, background alerts = periodic `run("pulse", [])` diffed by the consumer. `--dry-run`/`--json`/`--model` stay on `SpliceContext`, never in argv.
+- Notifications, the tray, hide-on-close, the single-instance relay (`strand-<uid>`, `show` / `trigger:react`), `react` toasts (only on `signal`) and `pulse` anomaly alerts are owned by `strand`, not by this repo. Failures never toast.
+- The global hotkey is a desktop-environment binding to `strand --trigger react` (or `splice react --selection` for a stdout-only workflow).
 
 ### Suite installer (`scripts/install.sh`, `scripts/uninstall.sh`)
 
-Shell-only, per-user, idempotent, root-refusing (exit 1) orchestration; no Python imports, so the black-box boundary with `strand` is untouched.
-- `install.sh [--editable] [--core-dir PATH] [--skip-core] [--autostart]`: checks Python >= 3.11 and `pipx`; unless `--skip-core`, finds Strand Core (`--core-dir`, sibling `../strand`, else a temporary clone removed by an `EXIT` trap) and runs its `scripts/install.sh` (forwarding `--editable`);
-  then `UV_VENV_CLEAR=1 pipx install --force [--editable] '.[ui]'`; installs `strand.desktop` and `strand.svg` under `~/.local/share`, optionally `~/.config/autostart/strand.desktop` with `Exec=strand --minimized`; refreshes desktop/icon/KDE caches (errors ignored).
-- `uninstall.sh [--purge] [--keep-core] [--core-dir PATH]`: stops `strand_splice.ui.app` / `strand` processes, `pipx uninstall strand-splice`, removes launcher, autostart entry and icon (icon kept with `--keep-core`), delegates to Strand Core's `scripts/uninstall.sh` (fallback: stop `strand.service`, `pipx uninstall strand`, remove `strand-workbench.desktop`, wipe Strand dirs only with `--purge`), removes `~/.config/strand-splice` only with `--purge`, refreshes caches.
+The suite installer is owned by `~/Projects/strand` (`scripts/install.sh`, `scripts/uninstall.sh`), which installs `strand-core`, `strand` and this package (headless, no `[ui]` extra, providing the `splice` CLI and `strand_splice.core`). This repo installs nothing desktop-related: no `strand.desktop`, icon, autostart entry or tray. Standalone use: `scripts/install.sh [--editable]` runs `pipx install --force [--editable] .` (root-refusing, idempotent, `UV_VENV_CLEAR=1`) for the `splice` CLI; `scripts/uninstall.sh` runs `pipx uninstall strand-splice` and removes `~/.config/strand-splice` only with `--purge`. Strand Core and desktop-launcher install/removal belong to `~/Projects/strand/scripts/`. Any helper scripts retained here are shell-only and import no Python, so the black-box boundary is untouched.
 
 ## Black-box boundary
 

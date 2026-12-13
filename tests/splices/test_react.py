@@ -284,7 +284,7 @@ def test_no_context_keeps_default_message(env):
     assert "Context:" not in env["requests"][0]["messages"][-1]["content"]
 
 
-def test_image_ocr_auto_context(env, monkeypatch, capsys):
+def test_image_ocr_auto_context(env, monkeypatch, capsys, popen_via_run):
     def fake_run(cmd, **kw):
         env["cmds"].append(cmd)
         if cmd[0] == "tesseract":

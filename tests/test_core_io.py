@@ -115,7 +115,7 @@ def _fake_image(monkeypatch, calls, *, tesseract=True, ocr_out="  hello   world 
     monkeypatch.setattr(capture.subprocess, "run", run)
 
 
-def test_image_clipboard_ocr(monkeypatch):
+def test_image_clipboard_ocr(monkeypatch, popen_via_run):
     calls = []
     _fake_image(monkeypatch, calls)
     res = capture.capture(_ns(clipboard=True))
@@ -129,7 +129,7 @@ def test_image_clipboard_ocr(monkeypatch):
     assert tess[1]["input"] == b"PNGDATA" and tess[1]["timeout"] == 10
 
 
-def test_image_primary_ocr_uses_primary_flag_and_clamps(monkeypatch):
+def test_image_primary_ocr_uses_primary_flag_and_clamps(monkeypatch, popen_via_run):
     calls = []
     _fake_image(monkeypatch, calls, ocr_out="x" * 50)
     res = capture.capture(_ns(primary=True), max_chars=10)
