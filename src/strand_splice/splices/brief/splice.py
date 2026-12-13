@@ -74,6 +74,7 @@ class Splice(BaseSplice):
     name = "brief"
     description = "Situational status report from memory, recent episodes and your host"
     intent = "read"
+    toggleable = False  # core memory verb: always available, not a desktop toggle
 
     def configure_parser(self, parser: argparse.ArgumentParser) -> None:
         parser.add_argument(

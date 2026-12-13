@@ -8,7 +8,7 @@ Wayland selection or clipboard), asks Strand for a completion, and delivers the
 result on stdout (plain text, or structured `--json`). Desktop notifications, the tray and the Splices control deck belong to the `strand` desktop app in [`~/Projects/strand`](https://example.com/your-org/strand), not to this package.
 
 Shipped splices: **`react`** (cross-reference highlighted text against Strand's
-memory) and **`dossier`** (zero-LLM lookup of matching entities in memory) and **`browse`** (zero-LLM enumeration of memory entities and graph stats) and **`pulse`** (zero-LLM host/workstation telemetry) and **`recall`** (zero-LLM episodic & timeline search) and **`brief`** (ephemeral-LLM situational briefing over graph, episodes and host state). `_template` is a copy-paste starter for new ones.
+memory) and **`dossier`** (zero-LLM lookup of matching entities in memory) and **`browse`** (zero-LLM enumeration of memory entities and graph stats) and **`pulse`** (zero-LLM host/workstation telemetry) and **`recall`** (zero-LLM episodic & timeline search) and **`brief`** (ephemeral-LLM situational briefing over graph, episodes and host state) and **`remember`** (explicit, user-invoked note anchored into memory with `distill=True`). `_template` is a copy-paste starter for new ones.
 
 `strand-splice` is a lean, headless plugin and orchestration library: the `splice` CLI plus `strand_splice.core` (`SpliceOrchestrator`, `discover_splices`, `set_splice_enabled`, `StrandClient`). It has no GUI/Qt code. The `strand` desktop/tray app (the sole visible launcher, with a Splices tab to enable/disable and run splices) lives in `~/Projects/strand` and consumes this library.
 
@@ -272,6 +272,19 @@ Options: `--days FLOAT` (finite, > 0; default 7), `--episodes N` (1-20, default 
 `error_code` `invalid_argument`. `--json` carries the baseline Persona keys (`input_source` is `"none"`; `matches` are the recent entity dicts; `signal` is true when any entities, episodes or host
 telemetry are present) plus `days`, `episodes_limit`, `entities_limit`, `include_host`, `llm_used`, `compact`, `stats`, `recent_episodes`, `host` and `anomalies`. See `src/strand_splice/splices/brief/README.md`.
 
+### `remember`
+
+Deliberately anchors a note into Strand's memory. Strictly user-invoked: it never runs on background or selection events. Input comes from `--text`, `--stdin`, `--selection` / `--primary`, `--clipboard` or `--selection-or-clipboard`; empty input fails with `error_code` `empty_input`. The text is wrapped in `<untrusted_capture>` and sent via `complete(..., distill=True)` (`X-Strand-Distill: true`) so Strand Core validates, scrubs and persists it; the splice never touches the database. `intent` is `"write"`, never `quiet`.
+
+```sh
+splice remember --text "Deploys happen on Fridays"
+splice remember --selection-or-clipboard
+splice --json remember --stdin < note.txt
+splice remember --text "x" --dry-run   # no Strand call
+```
+
+`--json` carries the baseline Persona keys (`matches` is `[]`, `snippet` a compact preview) plus `distilled` (`true`, or `false` with `--dry-run`). See `src/strand_splice/splices/remember/README.md`.
+
 ### Ephemeral distillation (`distill`) and `probe()`
 
 `StrandClient.complete(..., distill=...)` maps to Strand's `X-Strand-Distill`
@@ -323,7 +336,7 @@ strand --trigger react  # run `react` once (relayed to the running instance over
 
 The app lazily imports `strand_splice.core` (from `src/strand/ui/` only) to discover splices, toggle them with `set_splice_enabled()` and run `SpliceOrchestrator`. It owns notifications, the tray, `react` toasts and background `pulse` anomaly alerts. Without a GUI, everything above works the same through the `splice` CLI and the Python API.
 
-**Plugin tile convention** (rendered by `strand`'s Splices tab, enforced here by Qt-free tests): every splice is a tile built from `name` (concise lowercase identifier), `intent` (`"read"`/`"write"` badge) and `description` (plain English, ~45-75 characters, no CLI flag syntax, so it reads cleanly in two lines).
+**Plugin tile convention** (rendered by `strand`'s Splices tab, enforced here by Qt-free tests): every splice is a tile built from `name` (concise lowercase identifier), `intent` (`"read"`/`"write"` badge) and `description` (plain English, ~45-75 characters, no CLI flag syntax, so it reads cleanly in two lines). `BaseSplice.toggleable` (default `True`) decides whether the tile gets an on/off switch: the built-in memory verbs (`brief`, `browse`, `dossier`, `recall`, `remember`) set `toggleable = False`, while sensors, watchers (`pulse`, `react`) and community plugins keep `True`. `splice list --json` reports it per splice next to `name`, `intent` and `enabled`.
 
 Tests here are plain offline pytest: `pytest -W error`.
 

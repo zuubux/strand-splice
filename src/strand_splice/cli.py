@@ -67,7 +67,8 @@ LIST_COMMAND = "list"  # reserved subcommand: `splice list`
 def _inventory(splices: dict[str, BaseSplice], config) -> SpliceResult:
     rows = [
         {"name": n, "intent": getattr(splices[n], "intent", "read"),
-         "enabled": config.is_splice_enabled(n)}
+         "enabled": config.is_splice_enabled(n),
+         "toggleable": bool(getattr(splices[n], "toggleable", True))}
         for n in sorted(splices)
     ]
     lines = [

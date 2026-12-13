@@ -44,6 +44,7 @@ class Splice(BaseSplice):
     name = "browse"
     description = "Browse the entities and graph totals stored in Strand memory"
     intent = "read"
+    toggleable = False  # core memory verb: always available, not a desktop toggle
 
     def configure_parser(self, parser: argparse.ArgumentParser) -> None:
         parser.add_argument(

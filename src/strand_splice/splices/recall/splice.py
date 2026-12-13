@@ -34,6 +34,7 @@ class Splice(BaseSplice):
     name = "recall"
     description = "Search past episodes and the recent timeline in Strand memory"
     intent = "read"
+    toggleable = False  # core memory verb: always available, not a desktop toggle
 
     def configure_parser(self, parser: argparse.ArgumentParser) -> None:
         parser.add_argument(

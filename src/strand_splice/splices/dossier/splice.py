@@ -84,6 +84,7 @@ class Splice(BaseSplice):
     name = "dossier"
     description = "Look up an entity in memory with its summary and relationships"
     intent = "read"
+    toggleable = False  # core memory verb: always available, not a desktop toggle
 
     def configure_parser(self, parser: argparse.ArgumentParser) -> None:
         add_input_arguments(parser)

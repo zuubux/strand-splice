@@ -23,6 +23,7 @@ src/strand_splice/
     browse/           splice.py (zero-LLM entity enumeration / `--stats`, no input capture)
     recall/           splice.py (zero-LLM episodic/timeline search via `list_episodes()`, no input capture)
     brief/            splice.py (orchestration), prompt.py (synthesis prompt; uses core/host.py and core/episodes.py, no cross-splice imports; no input capture)
+    remember/         splice.py (explicit write splice: captured note, `<untrusted_capture>` framing, `complete(distill=True)`)
     pulse/            splice.py (zero-LLM orchestration; probes and rendering come from core/host.py; no input capture)
 tests/                offline, Qt-free pytest suite (tests/splices/ per-splice, tests/test_orchestrator.py; tests/test_tile_contract.py enforces tile metadata)
 ```
@@ -195,6 +196,10 @@ or with `--stats` `Entities: E, edges: D, episodes: P` plus `By archetype: ...`.
 `SpliceResult.persona()` (`signal=bool(episodes)`, `matches` are the episode dicts, `snippet` is the filter summary or `""`) with `extra` `total`, `limit`, `offset`,
 `query`, `entity`, `days`, `compact`. `--dry-run` makes no Strand call: `[dry-run] would list episodes (...)`, `signal=false`, `matches=[]`.
 
+#### The remember splice
+
+`intent = "write"`, `toggleable = False`, never `quiet`. Captures via `capture(args, ctx.config.max_input_chars)` (`--text`, `--stdin`, `--selection`/`--primary`, `--clipboard`, `--selection-or-clipboard`; empty input raises `CaptureError(code="empty_input")`) and only ever runs when the user invokes it. With `ctx.dry_run` it makes no Strand call and returns `[dry-run] would anchor note into memory (...)` with `signal=false`, `distilled=false`. Otherwise it calls `ctx.client.complete(..., distill=True)` with the note framed by `frame_untrusted()` and a system prompt asking for one brief confirmation sentence; sanitising, distillation, grounding and persistence stay inside Strand Core (no DB access here). `data` comes from `SpliceResult.persona()` (`signal=true`, `matches=[]`, `matched_entities=0`, `snippet` a compact preview) with `extra` `distilled`.
+
 #### The pulse splice
 
 `intent = "read"`, zero LLM, never `quiet`, `input_source="none"` (no `capture()`). `core/host.py` holds every OS-specific probe and the shared `render()`
@@ -251,7 +256,7 @@ Nothing is spawned: splices run in-process.
 The desktop interface formerly shipped here (`strand = "strand_splice.ui.app:main"`, `ui/bridge.py`, QML, tray, `QLocalServer` `strand-ui-<uid>`, `strand.desktop`, the `[ui]` extra) was migrated into `~/Projects/strand` as the unified `strand` app (ROADMAP `UNIFY-001` there). This library no longer contains or depends on Qt. What `strand` consumes, and what must stay stable here:
 
 - Imports, from `src/strand/ui/` only (`splices_bridge.py`, `tray.py`), lazy and graceful: `discover_splices()`, `set_splice_enabled()`, `load_config()`, `StrandClient`, `SpliceOrchestrator` (`run`, `gather`, `triage_host`).
-- **Plugin tile contract:** each discovered splice renders as one tile in `strand`'s Splices tab from three `BaseSplice` attributes: `name` (concise lowercase single identifier), `intent` (`"read"`/`"write"` badge) and `description` (plain English, ~45-75 characters, no CLI flag syntax, readable in a 2-line tile). The UI never hard-codes splice names. The metadata rules are enforced by Qt-free tests under `tests/`.
+- **Plugin tile contract:** each discovered splice renders as one tile in `strand`'s Splices tab from `BaseSplice` attributes: `name` (concise lowercase single identifier), `intent` (`"read"`/`"write"` badge) and `description` (plain English, ~45-75 characters, no CLI flag syntax, readable in a 2-line tile). `toggleable: bool = True` controls whether the tile shows an on/off switch: built-in memory verbs (`brief`, `browse`, `dossier`, `recall`, `remember`) set `False`; `splice list --json` rows carry `toggleable` while still inventorying every splice. The UI never hard-codes splice names. The metadata rules are enforced by Qt-free tests under `tests/`.
 - Actions map to orchestrator calls: brief = `SpliceOrchestrator().run("brief", ["--no-llm"]?)`, host triage = `triage_host()`, quick lookup = `gather()` of `dossier --text=<q>` and `recall --query=<q> --days 30`, hotkey/tray trigger = `run("react", [])`, background alerts = periodic `run("pulse", [])` diffed by the consumer. `--dry-run`/`--json`/`--model` stay on `SpliceContext`, never in argv.
 - Notifications, the tray, hide-on-close, the single-instance relay (`strand-<uid>`, `show` / `trigger:react`), `react` toasts (only on `signal`) and `pulse` anomaly alerts are owned by `strand`, not by this repo. Failures never toast.
 - The global hotkey is a desktop-environment binding to `strand --trigger react` (or `splice react --selection` for a stdout-only workflow).

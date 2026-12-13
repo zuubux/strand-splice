@@ -259,8 +259,8 @@ def test_splice_list_json(capsys):
     payload = json.loads(capsys.readouterr().out)
     assert payload["ok"] is True and payload["title"] == "Strand: list"
     assert payload["splices"] == [
-        {"name": "echo", "intent": "read", "enabled": True},
-        {"name": "fail", "intent": "read", "enabled": False},
+        {"name": "echo", "intent": "read", "enabled": True, "toggleable": True},
+        {"name": "fail", "intent": "read", "enabled": False, "toggleable": True},
     ]
     assert "echo" in payload["text"]
     assert cli.main(["list", "--json"], splices={"echo": Echo()}) == 0

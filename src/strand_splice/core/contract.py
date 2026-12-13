@@ -75,6 +75,10 @@ class BaseSplice(ABC):
     # "read" splices are ephemeral (distill=False); "write" splices intentionally
     # mutate Strand memory (distill=True).
     intent: ClassVar[Literal["read", "write"]] = "read"
+    # Whether the desktop "Installed Splices" grid shows an on/off switch for this
+    # splice. Built-in memory verbs set False (always-available core capabilities);
+    # sensors, watchers, overlays and community plugins keep the default True.
+    toggleable: ClassVar[bool] = True
 
     @abstractmethod
     def configure_parser(self, parser: argparse.ArgumentParser) -> None:

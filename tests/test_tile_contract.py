@@ -2,7 +2,17 @@
 
 from strand_splice.core.orchestrator import discover_splices
 
-SHIPPED = ("brief", "browse", "dossier", "pulse", "react", "recall")
+SHIPPED = ("brief", "browse", "dossier", "pulse", "react", "recall", "remember")
+TOGGLEABLE = {"pulse": True, "react": True, "brief": False, "browse": False,
+              "dossier": False, "recall": False, "remember": False}
+
+
+def test_toggleable_is_bool_on_every_splice_and_set_for_shipped():
+    splices = discover_splices()
+    for name, splice in splices.items():
+        assert isinstance(splice.toggleable, bool), name
+    for name, expected in TOGGLEABLE.items():
+        assert splices[name].toggleable is expected, name
 
 
 def test_shipped_splices_are_discovered():
